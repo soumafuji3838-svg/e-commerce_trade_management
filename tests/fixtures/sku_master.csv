@@ -1,4 +1,4 @@
-sku,asin,supplier_id,supplier_item_code,units_per_set,wholesale_price_incl_tax,referral_fee_rate,sale_price,active,brand_series,product_name,set_pattern,set_items,usage_title,usage_text,material,size,content,origin,color,how_to_use,spec_source,image_reuse_allowed,supplier_status
-NICOTT-KB-3SET,B0TEST0001,kaneishi,KN-0001,3,1000,0.15,5690,yes,Nicott（ニコット）,キッチンブラシ,series,カクちゃん:1|長さん:1|まるちゃん:1,カクちゃん（焼き網・グリルパン用）／長さん（シンク・排水口用）／まるちゃん（ざる・おろし金用）,用途に合わせて使い分けられる、キッチンブラシ3種のセットです。,ポリプロピレン,約15cm,3種各1個入り,日本,マリーゴールド／ライトブルー／アッシュレッド,,https://example.com/spec 2026-12-07,yes,販売中
-SPONGE-5SET,B0TEST0002,kaneishi,KN-0002,5,400,,4150,yes,テストブランド,スポンジ,same,スポンジ:5,キッチン用,キッチンのお手入れに。,,,,,,,,unknown,販売中
-INACTIVE-1,B0TEST0003,kaneishi,KN-0003,1,3000,0.15,5690,no,,,,,,,,,,,,,,,販売終了
+sku,asin,supplier_id,supplier_item_code,units_per_set,wholesale_price_incl_tax,referral_fee_rate,sale_price,active,brand_series,product_name,set_pattern,set_items,usage_title,usage_text,usage_detail,material,size,content,origin,color,how_to_use,spec_source,image_reuse_allowed,supplier_status
+NICOTT-KB-3SET,B0TEST0001,kaneishi,KN-0001,3,1000,0.15,5690,yes,Nicott（ニコット）,キッチンブラシ,series,カクちゃん:1|長さん:1|まるちゃん:1,カクちゃん（焼き網・グリルパン用）／長さん（シンク・排水口用）／まるちゃん（ざる・おろし金用）,用途に合わせて使い分けられる、キッチンブラシ3種のセットです。,カクちゃん：焼き網・グリルパンのお手入れに。長さん：シンク・排水口まわりに。まるちゃん：ざる・おろし金に。,ポリプロピレン,約15cm,3種各1個入り,日本,マリーゴールド／ライトブルー／アッシュレッド,,https://example.com/spec 2026-12-07,yes,販売中
+SPONGE-5SET,B0TEST0002,kaneishi,KN-0002,5,400,,4150,yes,テストブランド,スポンジ,same,スポンジ:5,キッチン用,キッチンのお手入れに。,,,,,,,,,unknown,販売中
+INACTIVE-1,B0TEST0003,kaneishi,KN-0003,1,3000,0.15,5690,no,,,,,,,,,,,,,,,,販売終了

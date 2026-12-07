@@ -451,3 +451,29 @@ class Repository:
             " paused_reason=excluded.paused_reason, updated_at=excluded.updated_at",
             (sku, quantity, paused_reason, _iso(utcnow())),
         )
+
+    # ---------- 出品文言の下書き ----------
+    def insert_listing_draft(self, *, sku: str, title: str, bullets: list[str], description: str,
+                             price: int | None, report: dict) -> int:
+        with self.tx() as c:
+            r = c.execute("SELECT MAX(version) AS v FROM listing_drafts WHERE sku=?", (sku,)).fetchone()
+            version = (r["v"] or 0) + 1
+            c.execute(
+                "INSERT INTO listing_drafts(sku, version, title, bullets_json, description, computed_price,"
+                " check_report_json, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (sku, version, title, json.dumps(bullets, ensure_ascii=False), description, price,
+                 json.dumps(report, ensure_ascii=False), "draft", _iso(utcnow())),
+            )
+        return version
+
+    def latest_listing_draft(self, sku: str, status: str | None = None) -> sqlite3.Row | None:
+        q = "SELECT * FROM listing_drafts WHERE sku=?" + (" AND status=?" if status else "")
+        q += " ORDER BY version DESC LIMIT 1"
+        return self.conn.execute(q, (sku, status) if status else (sku,)).fetchone()
+
+    def set_listing_draft_status(self, draft_id: int, status: str, *, approved_by: str | None = None) -> None:
+        self.conn.execute(
+            "UPDATE listing_drafts SET status=?, approved_by=COALESCE(?, approved_by),"
+            " approved_at=CASE WHEN ?='approved' THEN ? ELSE approved_at END WHERE id=?",
+            (status, approved_by, status, _iso(utcnow()), draft_id),
+        )

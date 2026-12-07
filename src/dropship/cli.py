@@ -31,6 +31,7 @@ from .services.alerts import deadline_alerts
 from .services import inventory_sync
 from .services import maintenance
 from .services.report import send_daily_report
+from .services import listing_service
 
 
 def load_dotenv(path: Path) -> None:
@@ -157,6 +158,32 @@ def cmd_health(args) -> int:
     problems = maintenance.check_health(ctx, {k: int(v) for k, v in limits.items()})
     print("問題なし" if not problems else "\n".join(problems))
     return 1 if problems else 0
+
+
+def cmd_listing_generate(args) -> int:
+    ctx = build_context(args)
+    r = listing_service.generate(ctx, args.sku or None)
+    print(f"下書き作成 {len(r.drafts)}件 / 作成せず {len(r.rejected)}件 → {r.summary_csv}")
+    for d in r.drafts:
+        print(f"  ✅ {d.sku}  {d.price:,}円  {d.title}")
+        for w in d.warnings:
+            print(f"      注意: {w}")
+    for d in r.rejected:
+        print(f"  ⛔ {d.sku}")
+        for e in d.errors:
+            print(f"      - {e}")
+    return 0
+
+
+def cmd_listing_approve(args) -> int:
+    ctx = build_context(args, actor=args.by)
+    v = listing_service.approve(ctx, args.sku, by=args.by)
+    print(f"{args.sku} の版 {v} を承認しました。セラーセントラルに貼り付けてください。")
+    return 0
+
+
+def cmd_listing_reject(args) -> int:
+    return _with_actor(args, lambda c: listing_service.reject(c, args.sku, by=args.by, reason=args.reason))
 
 
 def cmd_tracking_add(args) -> int:
@@ -305,6 +332,15 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--by", required=True); a.set_defaults(fn=cmd_po_mark_placed)
     a = po.add_parser("address", help="発注用に配送先を表示（閲覧は監査ログに残る）")
     a.add_argument("order_id"); a.add_argument("--by", required=True); a.set_defaults(fn=cmd_po_address)
+
+    ls = sub.add_parser("listing", help="出品文言").add_subparsers(dest="sub", required=True)
+    a = ls.add_parser("generate", help="出品文言の下書きを作る（SKU省略で全件）")
+    a.add_argument("sku", nargs="*"); a.set_defaults(fn=cmd_listing_generate)
+    a = ls.add_parser("approve", help="最新の下書きを承認")
+    a.add_argument("sku"); a.add_argument("--by", required=True); a.set_defaults(fn=cmd_listing_approve)
+    a = ls.add_parser("reject", help="最新の下書きを差し戻す")
+    a.add_argument("sku"); a.add_argument("--by", required=True); a.add_argument("--reason", required=True)
+    a.set_defaults(fn=cmd_listing_reject)
 
     au = sub.add_parser("audit", help="監査ログ").add_subparsers(dest="sub", required=True)
     a = au.add_parser("show", help="注文の処理履歴"); a.add_argument("order_id"); a.set_defaults(fn=cmd_audit_show)

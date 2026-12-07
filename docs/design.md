@@ -1,6 +1,6 @@
 # 設計書：Amazonドロップシッピング 注文処理自動化システム
 
-- 版：v0.2（フェーズ3 手順1〜4の実装を反映）
+- 版：v0.3（フェーズ3 手順1〜8の実装を反映）
 - 作成日：2026-12-07
 - 前提資料：`docs/phase1-tasks.md`（決定事項）、`docs/requirements-listing.md`（出品文言の生成）、運営文書セット_2026-12-07.pdf
 
@@ -432,7 +432,8 @@ class SupplierAdapter(Protocol):
 ### ⑥ Amazon への出荷通知
 - `shipments.amazon_confirmed_at` が空のものだけ送る。成功したら日時を記録し、二度と送らない。
 - 失敗はリトライ（8章）。繰り返し失敗したら NEEDS_REVIEW＋Slack。
-- 使う API は0章#5のとおり実装前に確定する。
+- **Orders API v0 の confirmShipment を使う**（2026-12時点の廃止予定一覧に含まれていない。v2026-01-01 に代替は見当たらない）。
+- 日本の CarrierCode は、セラーセントラルのヘルプ「フィードで複数の出荷を確認する」の一覧で確認して `config/carriers.yaml` に入れる。**未設定（TODO_VERIFY）の間は本番送信を止める**。
 
 ### 出荷期限アラート
 - 出荷期限の**前日**になっても SHIPPED になっていない注文 → Slack に「注文ID・出荷期限・現在のステータス・仕入先」を通知。

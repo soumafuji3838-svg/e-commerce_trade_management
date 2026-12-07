@@ -14,7 +14,7 @@ REQUIRED_COLUMNS = [
 ]
 
 LISTING_COLUMNS = [
-    "brand_series", "product_name", "set_pattern", "set_items", "usage_title", "usage_text",
+    "brand_series", "product_name", "set_pattern", "set_items", "usage_title", "usage_text", "usage_detail",
     "material", "size", "content", "origin", "color", "how_to_use", "spec_source",
     "image_reuse_allowed", "supplier_status",
 ]
