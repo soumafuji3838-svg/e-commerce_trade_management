@@ -26,6 +26,8 @@ from .services import review as review_service
 from .services.context import Context
 from .services.fetch_orders import fetch_orders
 from .services.precheck import precheck_orders
+from .services import tracking as tracking_service
+from .services.alerts import deadline_alerts
 
 
 def load_dotenv(path: Path) -> None:
@@ -98,6 +100,33 @@ def cmd_run_orders(args) -> int:
     print(f"[{mode}] チェックOK {len(p.ok)}件 / 要確認 {len(p.review)}件")
     print(f"[{mode}] 発注 {len(o.placed)}件 / 手動発注待ち {len(o.awaiting_manual)}件 / 発注失敗 {len(o.failed)}件")
     print(f"発注一覧: {o.manual_list}")
+    return 0
+
+
+def cmd_run_tracking(args) -> int:
+    ctx = build_context(args)
+    mode = "ドライラン" if ctx.dry_run else "本番"
+    with job_lock(ctx.settings.paths["db"].parent / "locks", "tracking"):
+        imp = tracking_service.import_tracking_inbox(ctx)
+        conf = tracking_service.confirm_shipments(ctx)
+    print(f"[{mode}] 追跡番号 取り込み{len(imp.imported)}件 / 重複{len(imp.duplicates)}件 / エラー{len(imp.errors)}件")
+    print(f"[{mode}] 出荷通知 成功{len(conf.confirmed)}件 / 送信せず（ドライラン）{len(conf.dry_run)}件 / 失敗{len(conf.failed)}件")
+    return 0
+
+
+def cmd_tracking_add(args) -> int:
+    from datetime import date
+    ctx = build_context(args, actor=args.by)
+    d = date.fromisoformat(args.date) if args.date else None
+    outcome = tracking_service.add_tracking(ctx, args.order_id, args.carrier, args.tracking, d, actor=args.by)
+    print("登録しました。" if outcome == "imported" else "すでに登録済みです。")
+    return 0
+
+
+def cmd_alerts(args) -> int:
+    ctx = build_context(args)
+    r = deadline_alerts(ctx)
+    print(f"期限切れ{len(r.overdue)}件 / 今日まで{len(r.today)}件 / 明日まで{len(r.tomorrow)}件")
     return 0
 
 
@@ -199,6 +228,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("run-orders", help="注文取得→チェック→発注 を1回実行").set_defaults(fn=cmd_run_orders)
+
+    sub.add_parser("run-tracking", help="追跡番号CSVの取り込み→Amazonへ出荷通知").set_defaults(fn=cmd_run_tracking)
+    sub.add_parser("alerts", help="出荷期限アラートを確認・通知").set_defaults(fn=cmd_alerts)
+    tr = sub.add_parser("tracking", help="追跡番号").add_subparsers(dest="sub", required=True)
+    a = tr.add_parser("add", help="追跡番号を手入力で登録")
+    a.add_argument("order_id"); a.add_argument("carrier", help="例: 佐川急便")
+    a.add_argument("tracking"); a.add_argument("--date", help="出荷日 YYYY-MM-DD（省略時は今日）")
+    a.add_argument("--by", required=True); a.set_defaults(fn=cmd_tracking_add)
 
     rv = sub.add_parser("review", help="要確認の注文").add_subparsers(dest="sub", required=True)
     rv.add_parser("list", help="要確認の一覧").set_defaults(fn=cmd_review_list)

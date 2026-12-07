@@ -382,6 +382,36 @@ class Repository:
             (status, supplier_ref, status, now, placed_by, error, now, po_id),
         )
 
+    # ---------- 出荷 ----------
+    def add_shipment(self, *, purchase_order_id: int, order_id: str, carrier_id: str, tracking_number: str,
+                     shipped_at: datetime) -> bool:
+        """追跡番号を登録。同じ発注×追跡番号がすでにあれば False。"""
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO shipments(purchase_order_id, amazon_order_id, carrier_id, tracking_number,"
+            " shipped_at, created_at) VALUES (?,?,?,?,?,?)",
+            (purchase_order_id, order_id, carrier_id, tracking_number, _iso(shipped_at), _iso(utcnow())),
+        )
+        if cur.rowcount == 1:
+            self.audit("order", order_id, "tracking_imported", {"carrier": carrier_id,
+                                                                "tracking_last4": tracking_number[-4:]})
+            return True
+        return False
+
+    def shipments_to_confirm(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM shipments WHERE confirm_state IN ('pending','failed','sending') ORDER BY id").fetchall()
+
+    def get_shipments(self, order_id: str) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM shipments WHERE amazon_order_id=? ORDER BY id", (order_id,)).fetchall()
+
+    def update_shipment(self, shipment_id: int, *, state: str, error: str | None = None,
+                        count_attempt: bool = False) -> None:
+        self.conn.execute(
+            "UPDATE shipments SET confirm_state=?, last_error=?, confirm_attempts=confirm_attempts+?,"
+            " amazon_confirmed_at=CASE WHEN ?='confirmed' THEN ? ELSE amazon_confirmed_at END WHERE id=?",
+            (state, error, int(count_attempt), state, _iso(utcnow()), shipment_id),
+        )
+
     # ---------- スナップショット ----------
     def add_snapshot(self, *, sku: str, observed_at: datetime, source: str, sale_status: str,
                      quantity: int | None, wholesale_price_incl_tax: int | None) -> None:

@@ -85,7 +85,23 @@ class SpApiClient:
         raise NotImplementedError("Orders API v2026-01-01 searchOrders: リファレンス確認後に実装（設計書 0章 #1）")
 
     def confirm_shipment(self, c: ShipmentConfirmation) -> None:
-        raise NotImplementedError("出荷通知 API: リファレンス確認後に実装（設計書 0章 #5）")
+        """Orders API v0 confirmShipment（2026-12時点で廃止予定一覧に含まれていない）。
+
+        本番で使う前に、公式リファレンスでリクエスト形式とレート制限を再確認すること（設計書 0章 #5）。
+        """
+        body = {
+            "marketplaceId": self.marketplace_id,
+            "packageDetail": {
+                "packageReferenceId": "1",
+                "carrierCode": c.carrier_code,
+                "carrierName": c.carrier_name,
+                "trackingNumber": c.tracking_number,
+                "shipDate": f"{c.ship_date.isoformat()}T09:00:00+09:00",
+                "orderItems": [{"orderItemId": i} for i in c.order_item_ids],
+            },
+        }
+        self.request("POST", f"/orders/v0/orders/{c.amazon_order_id}/shipmentConfirmation",
+                     limiter="confirmShipment", rate=2, burst=10, body=body)
 
     def set_listing_quantity(self, sku: str, quantity: int) -> None:
         raise NotImplementedError("Listings Items API patchListingsItem: 実装手順6で実装")
