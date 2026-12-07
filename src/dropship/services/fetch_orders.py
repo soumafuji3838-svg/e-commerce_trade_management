@@ -31,7 +31,14 @@ def fetch_orders(ctx: Context, *, initial_lookback_days: int = 7) -> FetchResult
     since -= timedelta(minutes=s.fetch_overlap_minutes)
 
     res = FetchResult()
-    orders = ctx.amazon.search_orders(since)
+    try:
+        orders = ctx.amazon.search_orders(since)
+    except Exception as e:  # noqa: BLE001  API障害：取得時刻を進めず次回やり直す
+        log.exception("注文一覧の取得に失敗")
+        res.errors.append(f"注文一覧の取得に失敗: {type(e).__name__}")
+        ctx.notifier.send("Amazonから注文を取得できませんでした（次回の実行で再取得します）", res.errors,
+                          level="error")
+        return res
     for o in orders:
         try:
             if o.fulfillment_channel != "MFN":
