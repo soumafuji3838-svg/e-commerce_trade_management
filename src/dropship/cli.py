@@ -202,6 +202,12 @@ def cmd_alerts(args) -> int:
     return 0
 
 
+def _local(ctx: Context, iso: str | None) -> str:
+    """DB（UTC）の日時を日本時間の表示にする。"""
+    from datetime import datetime
+    return datetime.fromisoformat(iso).astimezone(ctx.tz).strftime("%Y-%m-%d %H:%M") if iso else "不明"
+
+
 def cmd_review_list(args) -> int:
     ctx = build_context(args)
     items = review_service.list_reviews(ctx)
@@ -210,7 +216,7 @@ def cmd_review_list(args) -> int:
         return 0
     for it in items:
         print(f"■ {it.order_id}  [{it.status}]  {it.order_total:,}円  地域:{REGION_LABELS.get(it.region, it.region)}"
-              f"  出荷期限:{it.ship_by or '不明'}")
+              f"  出荷期限:{_local(ctx, it.ship_by)}")
         for r in it.reasons:
             print(f"    - {r}")
     print("\n対応: dropship review approve <注文ID> --by <名前>   … 確認のうえ発注に進める")
@@ -244,7 +250,7 @@ def cmd_po_list(args) -> int:
     rows = ctx.repo.orders_in(Status.AWAITING_MANUAL_ORDER)
     print(f"発注待ち（手動）: {len(rows)}件 → {path}")
     for r in rows:
-        print(f"  {r['amazon_order_id']}  出荷期限:{r['ship_by']}")
+        print(f"  {r['amazon_order_id']}  出荷期限:{_local(ctx, r['ship_by'])}")
     return 0
 
 
