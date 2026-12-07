@@ -290,13 +290,14 @@ class Repository:
         self.conn.execute("UPDATE orders SET region=?, updated_at=? WHERE amazon_order_id=?",
                           (region, _iso(utcnow()), order_id))
 
-    def count_recent_orders(self, column: str, value: str, since: datetime, exclude_id: str) -> int:
+    def count_recent_orders(self, column: str, value: str, since: datetime, until: datetime, exclude_id: str) -> int:
+        """since〜until に注文された、同じ購入者（または住所）の他の注文数。"""
         if column not in ("buyer_hash", "address_hash"):
             raise ValueError(column)
         r = self.conn.execute(
-            f"SELECT COUNT(*) AS n FROM orders WHERE {column}=? AND purchased_at>=? AND amazon_order_id<>?"
-            " AND status<>'CANCELLED'",
-            (value, _iso(since), exclude_id),
+            f"SELECT COUNT(*) AS n FROM orders WHERE {column}=? AND purchased_at>=? AND purchased_at<=?"
+            " AND amazon_order_id<>? AND status<>'CANCELLED'",
+            (value, _iso(since), _iso(until), exclude_id),
         ).fetchone()
         return int(r["n"])
 
