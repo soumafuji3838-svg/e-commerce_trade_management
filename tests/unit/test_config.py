@@ -7,4 +7,5 @@ def test_load_settings(settings):
     assert settings.return_reserve_rate == Decimal("0")
     assert settings.suppliers["kaneishi"].stock_mode == "status_only"
     assert settings.fee_tables["kaneishi"]["hokkaido"] == 990
-    assert settings.margin_threshold("hokkaido") == Decimal("0.20")
+    assert settings.margin_threshold("hokkaido") == Decimal("0.14")
+    assert settings.margin_threshold("okinawa") == Decimal("0.20")

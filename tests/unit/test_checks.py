@@ -62,11 +62,14 @@ def test_low_profit(base):
     assert "利益率" in failed(replace(base, items=(ItemView("NICOTT-KB-3SET", 1, 5000),), order_total=5000))["profit"]
 
 
-def test_hokkaido_is_review_by_default_and_threshold_override(base, settings):
-    assert "profit" in failed(replace(base, region="hokkaido"))
+def test_hokkaido_threshold(base, settings):
     from decimal import Decimal
-    s2 = replace(settings, min_margin_rate_by_region={"hokkaido": Decimal("0.14")})
-    assert "profit" not in failed(replace(base, region="hokkaido", settings=s2))
+    # 設定どおり北海道は下限14%：運営文書の式の価格（利益率14.9%）なら自動で進む
+    assert settings.margin_threshold("hokkaido") == Decimal("0.14")
+    assert "profit" not in failed(replace(base, region="hokkaido"))
+    # 地域別の下限を外すと（全国20%）要確認になる
+    s2 = replace(settings, min_margin_rate_by_region={})
+    assert "profit" in failed(replace(base, region="hokkaido", settings=s2))
 
 
 def test_okinawa_with_surcharge_collected(base):
