@@ -12,3 +12,4 @@ data/sku_master.csv
 !data/inbox/.gitkeep
 !data/outbox/.gitkeep
 config/business.yaml
+*.bundle
