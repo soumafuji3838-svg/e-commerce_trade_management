@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 日次レポート（8時）
+
+[Timer]
+OnCalendar=*-*-* 08:00
+Persistent=true
+Unit=dropship@report.service
+
+[Install]
+WantedBy=timers.target

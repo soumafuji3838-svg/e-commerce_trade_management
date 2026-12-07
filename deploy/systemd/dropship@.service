@@ -1,0 +1,13 @@
+# 使い方: systemctl enable --now dropship-orders.timer などで有効化
+# %i にはコマンド名（run-orders など）が入る
+[Unit]
+Description=dropship %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=dropship
+WorkingDirectory=/opt/dropship
+ExecStart=/opt/dropship/.venv/bin/dropship %i
+# 個人情報を含むファイルを他のユーザーが読めないようにする
+UMask=0077

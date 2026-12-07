@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 個人情報の削除・バックアップ（3時）
+
+[Timer]
+OnCalendar=*-*-* 03:00
+Persistent=true
+Unit=dropship@maintenance.service
+
+[Install]
+WantedBy=timers.target

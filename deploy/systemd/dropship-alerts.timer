@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 出荷期限アラート（9時・15時）
+
+[Timer]
+OnCalendar=*-*-* 09,15:00
+Persistent=true
+Unit=dropship@alerts.service
+
+[Install]
+WantedBy=timers.target

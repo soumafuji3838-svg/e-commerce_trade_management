@@ -166,7 +166,12 @@ def utcnow() -> datetime:
 
 
 def _iso(d: datetime | None) -> str | None:
-    return d.isoformat() if d else None
+    """DBには常にUTCで保存する（文字列の大小比較で期間を絞り込めるように）。"""
+    if d is None:
+        return None
+    if d.tzinfo is None:
+        raise ValueError("タイムゾーンのない日時は保存できません")
+    return d.astimezone(timezone.utc).isoformat()
 
 
 class Repository:
@@ -289,6 +294,15 @@ class Repository:
     def set_region(self, order_id: str, region: str) -> None:
         self.conn.execute("UPDATE orders SET region=?, updated_at=? WHERE amazon_order_id=?",
                           (region, _iso(utcnow()), order_id))
+
+    def orders_purchased_between(self, start: datetime, end: datetime) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM orders WHERE purchased_at>=? AND purchased_at<? ORDER BY purchased_at",
+                                 (_iso(start), _iso(end))).fetchall()
+
+    def count_audit(self, action: str, to_status: str, start: datetime, end: datetime) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM audit_logs WHERE action=? AND to_status=? AND at>=? AND at<?",
+            (action, to_status, _iso(start), _iso(end))).fetchone()[0]
 
     def count_recent_orders(self, column: str, value: str, since: datetime, until: datetime, exclude_id: str) -> int:
         """since〜until に注文された、同じ購入者（または住所）の他の注文数。"""

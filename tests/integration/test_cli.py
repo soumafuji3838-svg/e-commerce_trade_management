@@ -29,3 +29,17 @@ def test_cli_end_to_end_dry_run(tmp_path, capsys):
     assert "一度も記録されていません" in out and "対応表にないSKU" in out
     assert main(["--root", root, "audit", "show", "503-0000001-0000001"]) == 0
     assert "fetched" in capsys.readouterr().out
+
+
+def test_cli_other_jobs(tmp_path, capsys):
+    root = str(_project(tmp_path))
+    assert main(["--root", root, "health"]) == 1          # まだ一度も動いていない
+    assert main(["--root", root, "run-orders"]) == 0
+    assert main(["--root", root, "run-tracking"]) == 0
+    assert main(["--root", root, "run-inventory"]) == 0
+    assert main(["--root", root, "health"]) == 0
+    assert main(["--root", root, "alerts"]) == 0
+    assert main(["--root", root, "report", "--date", "2027-01-06"]) == 0
+    assert main(["--root", root, "maintenance"]) == 0
+    out = capsys.readouterr().out
+    assert "バックアップ" in out and "受注" in out

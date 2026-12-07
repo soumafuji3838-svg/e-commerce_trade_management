@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 注文取得→チェック→発注（15分ごと）
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+Unit=dropship@run-orders.service
+
+[Install]
+WantedBy=timers.target

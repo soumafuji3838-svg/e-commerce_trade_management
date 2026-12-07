@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 死活監視（1時間ごと）
+
+[Timer]
+OnCalendar=*:40
+Persistent=true
+Unit=dropship@health.service
+
+[Install]
+WantedBy=timers.target

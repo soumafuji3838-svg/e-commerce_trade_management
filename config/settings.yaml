@@ -39,7 +39,17 @@ amazon:
   max_retries: 5
 
 notify:
-  channel: console                  # console | slack
+  channel: console                  # console | slack（.env の SLACK_WEBHOOK_URL が必要）
+
+report:
+  monthly_ad_cost_jpy: 0            # 月の広告費（日次レポートで日割りして差し引く）
+
+health:
+  # 最後の正常終了からこの分数を超えたら「止まっている」と通知
+  max_minutes_since_success:
+    orders: 45
+    tracking: 90
+    inventory: 150
 
 pii:
   retention_days_after_delivery: 30

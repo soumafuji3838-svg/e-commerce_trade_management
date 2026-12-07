@@ -29,6 +29,8 @@ from .services.precheck import precheck_orders
 from .services import tracking as tracking_service
 from .services.alerts import deadline_alerts
 from .services import inventory_sync
+from .services import maintenance
+from .services.report import send_daily_report
 
 
 def load_dotenv(path: Path) -> None:
@@ -97,6 +99,7 @@ def cmd_run_orders(args) -> int:
         f = fetch_orders(ctx)
         p = precheck_orders(ctx)
         o = po_service.place_orders(ctx, supplier_adapters(ctx))
+        maintenance.record_heartbeat(ctx, "orders")
     print(f"[{mode}] 新規{len(f.new)}件 / 更新{len(f.updated)}件 / 取得エラー{len(f.errors)}件")
     print(f"[{mode}] チェックOK {len(p.ok)}件 / 要確認 {len(p.review)}件")
     print(f"[{mode}] 発注 {len(o.placed)}件 / 手動発注待ち {len(o.awaiting_manual)}件 / 発注失敗 {len(o.failed)}件")
@@ -110,6 +113,7 @@ def cmd_run_tracking(args) -> int:
     with job_lock(ctx.settings.paths["db"].parent / "locks", "tracking"):
         imp = tracking_service.import_tracking_inbox(ctx)
         conf = tracking_service.confirm_shipments(ctx)
+        maintenance.record_heartbeat(ctx, "tracking")
     print(f"[{mode}] 追跡番号 取り込み{len(imp.imported)}件 / 重複{len(imp.duplicates)}件 / エラー{len(imp.errors)}件")
     print(f"[{mode}] 出荷通知 成功{len(conf.confirmed)}件 / 送信せず（ドライラン）{len(conf.dry_run)}件 / 失敗{len(conf.failed)}件")
     return 0
@@ -121,11 +125,38 @@ def cmd_run_inventory(args) -> int:
     with job_lock(ctx.settings.paths["db"].parent / "locks", "inventory"):
         imp = inventory_sync.import_supplier_status_inbox(ctx)
         r = inventory_sync.sync_listings(ctx)
+        maintenance.record_heartbeat(ctx, "inventory")
     print(f"[{mode}] 販売状況 取り込み{imp.imported}件 / エラー{len(imp.errors)}件")
     print(f"[{mode}] 在庫数の変更{len(r.changed)}件 / 価格・利益率の注意{len(r.alerts)}件 / エラー{len(r.errors)}件")
     for d in r.changed:
         print(f"  {d.sku}: 在庫{d.quantity}（{d.reason}）")
     return 0
+
+
+def cmd_report(args) -> int:
+    from datetime import date
+    ctx = build_context(args)
+    rep = send_daily_report(ctx, date.fromisoformat(args.date) if args.date else None)
+    print(f"{rep.day}: 受注{rep.orders}件 売上{rep.sales:,}円 推定利益{rep.profit:,}円")
+    return 0
+
+
+def cmd_maintenance(args) -> int:
+    ctx = build_context(args)
+    with job_lock(ctx.settings.paths["db"].parent / "locks", "maintenance"):
+        r = maintenance.apply_pii_retention(ctx)
+        path = maintenance.backup_db(ctx)
+    print(f"個人情報 削除{len(r.purged)}件 / 削除予定を設定{len(r.scheduled)}件 / 完了{len(r.completed)}件")
+    print(f"バックアップ: {path}")
+    return 0
+
+
+def cmd_health(args) -> int:
+    ctx = build_context(args)
+    limits = ctx.settings.raw.get("health", {}).get("max_minutes_since_success", {})
+    problems = maintenance.check_health(ctx, {k: int(v) for k, v in limits.items()})
+    print("問題なし" if not problems else "\n".join(problems))
+    return 1 if problems else 0
 
 
 def cmd_tracking_add(args) -> int:
@@ -245,6 +276,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("run-tracking", help="追跡番号CSVの取り込み→Amazonへ出荷通知").set_defaults(fn=cmd_run_tracking)
     sub.add_parser("run-inventory", help="販売状況CSVの取り込み→Amazonの在庫数に反映").set_defaults(fn=cmd_run_inventory)
+    a = sub.add_parser("report", help="日次レポートを通知（既定: 前日分）")
+    a.add_argument("--date", help="対象日 YYYY-MM-DD"); a.set_defaults(fn=cmd_report)
+    sub.add_parser("maintenance", help="個人情報の削除・DBバックアップ（毎日深夜）").set_defaults(fn=cmd_maintenance)
+    sub.add_parser("health", help="定期処理が止まっていないか確認").set_defaults(fn=cmd_health)
     sub.add_parser("alerts", help="出荷期限アラートを確認・通知").set_defaults(fn=cmd_alerts)
     tr = sub.add_parser("tracking", help="追跡番号").add_subparsers(dest="sub", required=True)
     a = tr.add_parser("add", help="追跡番号を手入力で登録")

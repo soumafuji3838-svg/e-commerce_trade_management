@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 在庫・価格の同期（1時間ごと）
+
+[Timer]
+OnCalendar=*:10
+Persistent=true
+Unit=dropship@run-inventory.service
+
+[Install]
+WantedBy=timers.target

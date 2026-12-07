@@ -1,0 +1,10 @@
+[Unit]
+Description=dropship 追跡番号取り込み→出荷通知（30分ごと）
+
+[Timer]
+OnCalendar=*:5/30
+Persistent=true
+Unit=dropship@run-tracking.service
+
+[Install]
+WantedBy=timers.target
