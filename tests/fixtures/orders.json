@@ -1,0 +1,42 @@
+[
+  {
+    "_comment": "正常：本州・数量1・登録済SKU（架空の住所）",
+    "amazon_order_id": "503-0000001-0000001",
+    "amazon_status": "Unshipped",
+    "purchased_at": "2027-01-06T10:00:00+09:00",
+    "ship_by": "2027-01-08T23:59:59+09:00",
+    "order_total": 5690,
+    "items": [{"order_item_id": "1001", "sku": "NICOTT-KB-3SET", "asin": "B0TEST0001", "quantity": 1, "item_price": 5690}],
+    "address": {"name": "テスト 太郎", "postal_code": "100-0001", "state": "東京都", "address_lines": ["千代田区千代田1-1"], "phone": "03-0000-0000"},
+    "buyer_key": "buyer-a"
+  },
+  {
+    "_comment": "対応表にないSKU",
+    "amazon_order_id": "503-0000002-0000002",
+    "amazon_status": "Unshipped",
+    "purchased_at": "2027-01-06T10:05:00+09:00",
+    "ship_by": "2027-01-08T23:59:59+09:00",
+    "order_total": 3000,
+    "items": [{"order_item_id": "2001", "sku": "UNKNOWN-SKU", "quantity": 1, "item_price": 3000}],
+    "address": {"name": "テスト 花子", "postal_code": "530-0001", "state": "大阪府", "address_lines": ["大阪市北区梅田1-1"]},
+    "buyer_key": "buyer-b"
+  },
+  {
+    "_comment": "支払待ち",
+    "amazon_order_id": "503-0000003-0000003",
+    "amazon_status": "Pending",
+    "purchased_at": "2027-01-06T10:10:00+09:00",
+    "order_total": 5690,
+    "items": [{"order_item_id": "3001", "sku": "NICOTT-KB-3SET", "quantity": 1, "item_price": 5690}],
+    "buyer_key": "buyer-c"
+  },
+  {
+    "_comment": "FBA注文（対象外）",
+    "amazon_order_id": "503-0000004-0000004",
+    "amazon_status": "Unshipped",
+    "fulfillment_channel": "AFN",
+    "purchased_at": "2027-01-06T10:15:00+09:00",
+    "order_total": 1000,
+    "items": [{"order_item_id": "4001", "sku": "X", "quantity": 1, "item_price": 1000}]
+  }
+]
