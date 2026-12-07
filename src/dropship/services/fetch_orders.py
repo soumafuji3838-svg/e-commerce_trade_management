@@ -66,6 +66,12 @@ def _apply_amazon_status(ctx: Context, order_id: str, current: Status, amazon_st
         dst = status_on_amazon_cancel(current)
         if dst:
             ctx.repo.set_status(order_id, dst, reason="Amazon側でキャンセル")
+            for po in ctx.repo.get_purchase_orders(order_id):
+                if po["status"] == "prepared":
+                    ctx.repo.update_purchase_order(po["id"], status="cancelled")
+                    ctx.notifier.send("発注待ちの注文がキャンセルされました", [
+                        f"注文ID: {order_id}", "仕入先サイトで発注しないでください（発注済みなら仕入先へ取消連絡）。",
+                    ], level="warning")
             if dst == Status.CANCEL_AFTER_ORDER:
                 ctx.notifier.send("発注済みの注文がキャンセルされました", [
                     f"注文ID: {order_id}", "仕入先へのキャンセル連絡・受取拒否の手配をしてください。",

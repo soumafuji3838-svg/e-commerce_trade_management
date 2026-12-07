@@ -32,6 +32,8 @@ inventory:
   on_margin_breach: notify          # notify（通知のみ） | pause_listing（在庫0にする）
 
 amazon:
+  client: mock                      # mock | spapi（SP-APIの実装が終わるまで mock）
+  mock_orders_file: tests/fixtures/orders.json
   fetch_overlap_minutes: 30
   max_retries: 5
 
