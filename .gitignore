@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv*/
+# 運用データ（個人情報・実データを含むため管理しない）
+data/db/
+data/inbox/*
+data/outbox/*
+data/sku_master.csv
+!data/inbox/.gitkeep
+!data/outbox/.gitkeep
+config/business.yaml

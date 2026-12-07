@@ -1,0 +1,43 @@
+# 動作設定。変更したら次回の実行から反映されます。
+
+# true の間は Amazon・仕入先に一切書き込みません（初期値 true）
+dry_run: true
+
+timezone: Asia/Tokyo
+
+paths:
+  sku_master: data/sku_master.csv
+  db: data/db/app.sqlite3
+  inbox: data/inbox
+  outbox: data/outbox
+
+profit:
+  min_margin_rate: 0.20             # 注文時の利益率の下限
+  default_referral_fee_rate: 0.15   # SKUに手数料率がないときの値
+  return_reserve_rate: 0.0          # 注文時チェック用の返品引当（決定事項 b）
+  report_return_reserve_rate: 0.03  # 日次レポートの参考値
+  pricing_target_margin_rate: 0.20  # 必要販売価格の計算に使う目標利益率
+  price_rounding_yen: 10            # 販売価格は10円単位で切り上げ
+  # 地域ごとに利益率の下限を変える場合に指定（例: hokkaido: 0.17）。空なら全地域で min_margin_rate
+  min_margin_rate_by_region: {}
+
+review:
+  max_order_total_jpy: 20000        # これを超える注文は人が承認
+  repeat_window_hours: 72
+  repeat_max_orders: 3              # この件数以上で要確認
+  auto_scope: single_item_single_supplier
+
+inventory:
+  default_listing_quantity: 3
+  on_margin_breach: notify          # notify（通知のみ） | pause_listing（在庫0にする）
+
+amazon:
+  fetch_overlap_minutes: 30
+  max_retries: 5
+
+notify:
+  channel: console                  # console | slack
+
+pii:
+  retention_days_after_delivery: 30
+  fallback_delivery_days: 7         # 配達日が分からないとき出荷日に足す日数

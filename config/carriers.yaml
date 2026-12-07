@@ -1,0 +1,14 @@
+# 配送業者。amazon_code は SP-API の CarrierCode（実装前に公式一覧で確認）
+carriers:
+  sagawa:
+    name: 佐川急便
+    amazon_code: "TODO_VERIFY"
+    tracking_pattern: "^[0-9]{12}$"
+  yamato:
+    name: ヤマト運輸
+    amazon_code: "TODO_VERIFY"
+    tracking_pattern: "^[0-9]{12}$"
+  japanpost:
+    name: 日本郵便
+    amazon_code: "TODO_VERIFY"
+    tracking_pattern: "^[0-9A-Z]{11,13}$"

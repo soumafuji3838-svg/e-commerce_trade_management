@@ -1,0 +1,10 @@
+# 事業者情報。これを business.yaml にコピーして実際の値を入れてください。
+# business.yaml は git 管理外です（個人情報を含むため）。
+shop_name: SFデリバリー
+ship_from_name: SFデリバリー        # 仕入先からの発送時の送り主名
+contact_email: example@example.com
+invoice_registration_number: ""     # 適格請求書発行事業者の登録番号（なければ空）
+
+# 発送表記と出荷期限の計算に使う共通の値
+handling:
+  amazon_handling_days: 2           # Amazonに設定する出荷作業日数

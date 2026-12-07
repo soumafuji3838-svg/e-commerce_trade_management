@@ -1,0 +1,12 @@
+# 仕入先の設定。仕入先名は購入者・Amazonには出しません。
+suppliers:
+  kaneishi:
+    name: Drop-カネイシ（NETSEA）
+    order_method: manual
+    cutoff_time: "12:00"
+    lead_days: 1                    # 締め前の注文は翌営業日に出荷
+    stock_mode: status_only         # 在庫数なし。販売状況で判定
+    stock_max_age_hours: 168        # 7日
+    fee_table: kaneishi
+    carrier: sagawa
+    holidays: []                    # 例: ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-02", "2027-01-03"]
