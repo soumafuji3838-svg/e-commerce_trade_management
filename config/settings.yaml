@@ -19,8 +19,12 @@ profit:
   pricing_target_margin_rate: 0.20  # 必要販売価格の計算に使う目標利益率
   price_rounding_yen: 10            # 販売価格は10円単位で切り上げ
   # 地域ごとに利益率の下限を変える場合に指定（例: hokkaido: 0.17）。空なら全地域で min_margin_rate
-  min_margin_rate_by_region:
-    hokkaido: 0.14                  # 北海道は手数料差額のため14%（2026-12-07 決定）
+  min_margin_rate_by_region: {}
+
+shipping:
+  # 配送対象外の地域（2026-12-07 決定：送料が高くなる北海道・沖縄・離島は販売しない）
+  # Amazonの配送設定でも対象外にすること。届いた注文は要確認になり、自動発注しない。
+  excluded_regions: [hokkaido, okinawa, remote_island]
 
 review:
   max_order_total_jpy: 20000        # これを超える注文は人が承認

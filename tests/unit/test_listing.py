@@ -34,6 +34,7 @@ def test_nicott_example_matches_operations_doc(skus, settings, rules):
     assert "・営業日12時までのご注文：翌営業日に出荷手続きを行います。" in d.description
     assert "・営業日12時以降および休業日のご注文：翌々営業日以降の出荷手続きとなります。" in d.description
     assert "当店（SFデリバリー）" in d.description
+    assert "・北海道・沖縄・離島へはお届けできません。" in d.description
     assert "■ 仕様" in d.description and "・原産国：日本" in d.description
 
 

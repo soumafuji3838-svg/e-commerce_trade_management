@@ -210,9 +210,13 @@ def check_repeat_orders(ci: CheckInput) -> CheckResult:
 def check_region(ci: CheckInput) -> CheckResult:
     if ci.region == UNKNOWN:
         if not ci.pii_available:
-            return _ok("region", "住所なしモード：発注時にセラーセントラルで配送先地域を確認してください",
+            return _ok("region", "住所なしモード：発注時にセラーセントラルで配送先地域を確認してください"
+                       "（配送対象外の地域なら発注しない）",
                        region=ci.region, needs_manual_region=True)
         return _ng("region", "配送先の地域を判定できません（郵便番号を確認してください）", region=ci.region)
+    if ci.region in ci.settings.excluded_regions:
+        return _ng("region", f"配送対象外の地域（{REGION_LABELS[ci.region]}）への注文です。発注せず、購入者への連絡と"
+                   "キャンセルを検討してください（Amazonの配送設定も確認）", region=ci.region, excluded=True)
     return _ok("region", REGION_LABELS[ci.region], region=ci.region)
 
 

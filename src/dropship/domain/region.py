@@ -18,6 +18,12 @@ REGION_LABELS = {
 }
 
 
+def excluded_label(regions) -> str:
+    """配送対象外の地域を「北海道・沖縄・離島」のような表記にする。"""
+    order = [HOKKAIDO, OKINAWA, REMOTE_ISLAND]
+    return "・".join(REGION_LABELS[r] for r in order if r in regions)
+
+
 def normalize_postal(postal: str | None) -> str | None:
     if not postal:
         return None

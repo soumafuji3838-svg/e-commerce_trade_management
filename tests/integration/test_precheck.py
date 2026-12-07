@@ -55,3 +55,13 @@ def test_rerun_does_not_recheck(settings, fixtures_dir):
     precheck_orders(ctx)
     r2 = precheck_orders(ctx)
     assert r2.ok == [] and r2.review == {}
+
+
+def test_excluded_region_order_is_not_auto_ordered(settings, fixtures_dir):
+    ctx = make_ctx(settings, fixtures_dir, [order_dict("503-1", postal="060-0001", state="北海道"),
+                                            order_dict("503-2", postal="900-0001", state="沖縄県", buyer="b2")])
+    _snap(ctx)
+    fetch_orders(ctx)
+    r = precheck_orders(ctx)
+    assert r.ok == []
+    assert "配送対象外" in " ".join(r.review["503-1"]) and "配送対象外" in " ".join(r.review["503-2"])

@@ -62,19 +62,21 @@ def test_low_profit(base):
     assert "利益率" in failed(replace(base, items=(ItemView("NICOTT-KB-3SET", 1, 5000),), order_total=5000))["profit"]
 
 
-def test_hokkaido_threshold(base, settings):
+@pytest.mark.parametrize("region,label", [("hokkaido", "北海道"), ("okinawa", "沖縄"), ("remote_island", "離島")])
+def test_excluded_regions_need_review(base, region, label):
+    f = failed(replace(base, region=region))
+    assert "配送対象外" in f["region"] and label in f["region"]
+
+
+def test_regional_threshold_still_configurable(base, settings):
+    # 対象外の設定を外した場合の挙動（地域別の利益率下限と受取送料）
     from decimal import Decimal
-    # 設定どおり北海道は下限14%：運営文書の式の価格（利益率14.9%）なら自動で進む
-    assert settings.margin_threshold("hokkaido") == Decimal("0.14")
-    assert "profit" not in failed(replace(base, region="hokkaido"))
-    # 地域別の下限を外すと（全国20%）要確認になる
-    s2 = replace(settings, min_margin_rate_by_region={})
+    s2 = replace(settings, excluded_regions=frozenset())
     assert "profit" in failed(replace(base, region="hokkaido", settings=s2))
-
-
-def test_okinawa_with_surcharge_collected(base):
-    assert "profit" in failed(replace(base, region="okinawa"))  # 追加送料なし → 赤字
-    ok = replace(base, region="okinawa", shipping_charged=6000, order_total=11690)
+    s3 = replace(s2, min_margin_rate_by_region={"hokkaido": Decimal("0.14")})
+    assert "profit" not in failed(replace(base, region="hokkaido", settings=s3))
+    assert "profit" in failed(replace(base, region="okinawa", settings=s2))  # 追加送料なし → 赤字
+    ok = replace(base, region="okinawa", shipping_charged=6000, order_total=11690, settings=s2)
     assert "profit" not in failed(ok)
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from ..config import Settings, SupplierConfig
 from .models import Sku
 from .profit import required_sale_price
-from .region import HONSHU
+from .region import HONSHU, excluded_label
 
 SPEC_FIELDS = {"material": "素材", "size": "サイズ", "content": "内容量", "origin": "原産国"}
 SET_LABEL_RE = re.compile(r"\d+(個|種|点)セット")
@@ -161,7 +161,11 @@ def generate_listing(sku: Sku, settings: Settings, rules: ListingRules) -> Listi
     if L.get("how_to_use"):
         parts += ["■ 使用方法", L["how_to_use"], ""]
     shop = settings.business.get("shop_name", "")
-    parts += ["■ 発送について", *shipping_lines(sup, rules), "",
+    ship = shipping_lines(sup, rules)
+    ex = excluded_label(settings.excluded_regions)
+    if ex:
+        ship.append(f"・{ex}へはお届けできません。")
+    parts += ["■ 発送について", *ship, "",
               "■ ご注意", *[f"・{c.replace('{shop_name}', shop)}" for c in rules.caution_lines]]
     d.description = "\n".join(parts)
 

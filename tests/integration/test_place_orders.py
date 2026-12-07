@@ -51,7 +51,7 @@ def test_manual_flow_and_compliance(ctx):
     assert "テスト" not in text and "100-0001" not in text
     rows = list(csv.DictReader(r.manual_list.open(encoding="utf-8-sig")))
     by_id = {x["注文ID"]: x for x in rows}
-    assert by_id["503-2"]["住所の確認方法"] == "セラーセントラルの注文詳細で確認"
+    assert by_id["503-2"]["住所の確認方法"] == "セラーセントラルの注文詳細で確認（北海道・沖縄・離島なら発注しない）"
     assert "dropship po address" in by_id["503-1"]["住所の確認方法"]
     assert r.manual_list.name.startswith("DRYRUN_")
 

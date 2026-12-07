@@ -11,7 +11,7 @@ from pathlib import Path
 from ..adapters.suppliers.base import NO_INSERTS_INSTRUCTION, OrderLine, PurchaseRequest, SupplierAdapter
 from ..domain.deadline import BusinessCalendar, supplier_ship_date
 from ..domain.models import Sku
-from ..domain.region import REGION_LABELS
+from ..domain.region import REGION_LABELS, excluded_label
 from ..domain.status import Status
 from ..infra.crypto import decrypt_json
 from .context import Context
@@ -132,6 +132,8 @@ def write_manual_list(ctx: Context) -> Path:
     prefix = "DRYRUN_" if ctx.dry_run else ""
     path = out / f"{prefix}manual_orders.csv"
     rows = []
+    ex = excluded_label(ctx.settings.excluded_regions)
+    manual_addr_note = "セラーセントラルの注文詳細で確認" + (f"（{ex}なら発注しない）" if ex else "")
     for row in ctx.repo.orders_in(Status.AWAITING_MANUAL_ORDER):
         pos = [p for p in ctx.repo.get_purchase_orders(row["amazon_order_id"]) if p["status"] == "prepared"]
         if not pos:
@@ -142,7 +144,7 @@ def write_manual_list(ctx: Context) -> Path:
             p["amazon_order_id"], p["ship_by"], p["planned_ship_date"], sup.name if sup else p["supplier_id"],
             p["sku"], " / ".join(f"{x['code']} × {x['qty']}" for x in p["lines"]), p["region"],
             p["ship_from_name"], " ".join(p["instructions"]),
-            "セラーセントラルの注文詳細で確認" if p["needs_manual_address"]
+            manual_addr_note if p["needs_manual_address"]
             else f"dropship po address {p['amazon_order_id']}",
         ])
     # Excel で文字化けしないよう BOM 付き UTF-8

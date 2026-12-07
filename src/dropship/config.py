@@ -68,6 +68,7 @@ class Settings:
     suppliers: dict[str, SupplierConfig]
     fee_tables: dict[str, dict[str, int]]
     remote_island_postal_prefixes: tuple[str, ...]
+    excluded_regions: frozenset[str]
     carriers: dict[str, CarrierConfig]
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
 
@@ -152,6 +153,7 @@ def load_settings(root: Path | str = ".") -> Settings:
             suppliers=suppliers,
             fee_tables={k: {r: int(y) for r, y in v.items()} for k, v in (fees.get("fee_tables") or {}).items()},
             remote_island_postal_prefixes=tuple(str(p) for p in fees.get("remote_island_postal_prefixes") or []),
+            excluded_regions=frozenset((s.get("shipping") or {}).get("excluded_regions") or []),
             carriers=carriers,
             raw=s,
         )
@@ -165,6 +167,9 @@ def load_settings(root: Path | str = ".") -> Settings:
 def _validate(s: Settings) -> None:
     if not (Decimal(0) < s.min_margin_rate < Decimal(1)):
         raise ConfigError("profit.min_margin_rate は 0〜1 の値にしてください")
+    bad = s.excluded_regions - {"hokkaido", "okinawa", "remote_island"}
+    if bad:
+        raise ConfigError(f"shipping.excluded_regions に使えない値があります: {', '.join(sorted(bad))}")
     if s.on_margin_breach not in ("notify", "pause_listing"):
         raise ConfigError("inventory.on_margin_breach は notify か pause_listing です")
     if not s.business.get("ship_from_name"):
