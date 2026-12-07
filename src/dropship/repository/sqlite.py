@@ -425,3 +425,15 @@ class Repository:
         return self.conn.execute(
             "SELECT * FROM supplier_snapshots WHERE sku=? ORDER BY observed_at DESC, id DESC LIMIT 1", (sku,)
         ).fetchone()
+
+    # ---------- 出品の在庫状態 ----------
+    def get_listing_state(self, sku: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM listing_state WHERE sku=?", (sku,)).fetchone()
+
+    def set_listing_state(self, sku: str, *, quantity: int, paused_reason: str | None) -> None:
+        self.conn.execute(
+            "INSERT INTO listing_state(sku, last_sent_quantity, paused_reason, updated_at) VALUES (?,?,?,?)"
+            " ON CONFLICT(sku) DO UPDATE SET last_sent_quantity=excluded.last_sent_quantity,"
+            " paused_reason=excluded.paused_reason, updated_at=excluded.updated_at",
+            (sku, quantity, paused_reason, _iso(utcnow())),
+        )

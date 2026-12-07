@@ -28,6 +28,7 @@ from .services.fetch_orders import fetch_orders
 from .services.precheck import precheck_orders
 from .services import tracking as tracking_service
 from .services.alerts import deadline_alerts
+from .services import inventory_sync
 
 
 def load_dotenv(path: Path) -> None:
@@ -111,6 +112,19 @@ def cmd_run_tracking(args) -> int:
         conf = tracking_service.confirm_shipments(ctx)
     print(f"[{mode}] 追跡番号 取り込み{len(imp.imported)}件 / 重複{len(imp.duplicates)}件 / エラー{len(imp.errors)}件")
     print(f"[{mode}] 出荷通知 成功{len(conf.confirmed)}件 / 送信せず（ドライラン）{len(conf.dry_run)}件 / 失敗{len(conf.failed)}件")
+    return 0
+
+
+def cmd_run_inventory(args) -> int:
+    ctx = build_context(args)
+    mode = "ドライラン" if ctx.dry_run else "本番"
+    with job_lock(ctx.settings.paths["db"].parent / "locks", "inventory"):
+        imp = inventory_sync.import_supplier_status_inbox(ctx)
+        r = inventory_sync.sync_listings(ctx)
+    print(f"[{mode}] 販売状況 取り込み{imp.imported}件 / エラー{len(imp.errors)}件")
+    print(f"[{mode}] 在庫数の変更{len(r.changed)}件 / 価格・利益率の注意{len(r.alerts)}件 / エラー{len(r.errors)}件")
+    for d in r.changed:
+        print(f"  {d.sku}: 在庫{d.quantity}（{d.reason}）")
     return 0
 
 
@@ -230,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("run-orders", help="注文取得→チェック→発注 を1回実行").set_defaults(fn=cmd_run_orders)
 
     sub.add_parser("run-tracking", help="追跡番号CSVの取り込み→Amazonへ出荷通知").set_defaults(fn=cmd_run_tracking)
+    sub.add_parser("run-inventory", help="販売状況CSVの取り込み→Amazonの在庫数に反映").set_defaults(fn=cmd_run_inventory)
     sub.add_parser("alerts", help="出荷期限アラートを確認・通知").set_defaults(fn=cmd_alerts)
     tr = sub.add_parser("tracking", help="追跡番号").add_subparsers(dest="sub", required=True)
     a = tr.add_parser("add", help="追跡番号を手入力で登録")

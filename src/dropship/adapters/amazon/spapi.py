@@ -104,5 +104,22 @@ class SpApiClient:
                      limiter="confirmShipment", rate=2, burst=10, body=body)
 
     def set_listing_quantity(self, sku: str, quantity: int) -> None:
-        raise NotImplementedError("Listings Items API patchListingsItem: 実装手順6で実装")
+        """Listings Items API patchListingsItem で出品者出荷の在庫数を更新する。
+
+        本番で使う前に、公式リファレンスで productType の指定方法と属性名を再確認すること。
+        """
+        seller_id = os.environ.get("SPAPI_SELLER_ID", "")
+        if not seller_id:
+            raise SpApiError("SPAPI_SELLER_ID が .env にありません")
+        body = {
+            "productType": "PRODUCT",
+            "patches": [{
+                "op": "replace",
+                "path": "/attributes/fulfillment_availability",
+                "value": [{"fulfillment_channel_code": "DEFAULT", "quantity": quantity}],
+            }],
+        }
+        self.request("PATCH", f"/listings/2021-08-01/items/{seller_id}/{urllib.parse.quote(sku, safe='')}",
+                     limiter="patchListingsItem", rate=5, burst=5,
+                     query={"marketplaceIds": self.marketplace_id}, body=body)
 
