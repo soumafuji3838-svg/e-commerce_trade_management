@@ -1,555 +1,413 @@
-# 設計書：Amazonドロップシッピング 注文処理自動化システム
+# 設計書 v1.0：在庫保有＋段階モデル（検証→FBA移行）対応
 
-- 版：v0.4（配送対象外地域を反映）
-- 作成日：2026-12-07
-- 前提資料：`docs/phase1-tasks.md`（決定事項）、`docs/requirements-listing.md`（出品文言の生成）、運営文書セット_2026-12-07.pdf
-
----
-
-## 0. 公式情報の確認結果（2026-12-07時点）
-
-フェーズ1の「D. 公式情報の確認」を調べた結果。**設計に大きく影響したもの**から順に並べる。
-「確度」が「要再確認」のものは、実装前またはセラーセントラルで最終確認する。
-
-| # | 項目 | 確認結果 | 設計への反映 | 確度 |
-|---|---|---|---|---|
-| 1 | Orders API のバージョン | 新しい **Orders API v2026-01-01** が公開済み。v0（getOrders など）は非推奨で、**2027-03-27 までに移行が必要** | 開業（2027-01-01）直後に移行期限が来るため、**最初から v2026-01-01 で実装**する。v0 は使わない。注文一覧は `searchOrders`、明細込みの取得は `getOrder` | 公式 |
-| 2 | 住所など個人情報（PII）の取得 | v0 では Restricted Data Token（RDT）が必要だったが、**v2026-01-01 では RDT 不要。必要なロールが付与されていれば取得できる**。対象は出品者出荷（FBM）の注文 | RDT 取得処理は作らない。ロール未承認のときは住所が返らない前提で「住所なしモード」を実装する | 公式 |
-| 3 | 必要なロール | 「Direct-to-Consumer Delivery (Restricted)」。ページにより「Direct-to-Consumer Shipping (Restricted)」とも表記（同一のロールと見られる） | 申請時に開発者プロファイル上の正式名で選ぶ | 要再確認 |
-| 4 | PII の保存期間 | **注文の配達後30日以内に削除**。法令で必要な場合のみ、その目的に限って長く保存できる（オフラインの保管が推奨）。PII 以外は最大18か月、セキュリティログは12か月以上保存 | PII 自動削除ジョブ（配達完了＋30日。配達日が取れない場合は出荷日＋30日＋余裕日数）。監査ログは PII を含めない形で12か月以上保存 | 公式 |
-| 5 | 出荷通知 | v0 の `confirmShipment`（配送業者・追跡番号を送る）は存在。v2026-01-01 での扱いは移行ガイドからは確認できず | Amazon クライアントの `confirm_shipment()` を抽象化し、実装はフェーズ3の手順5の直前に最新リファレンスで決める | **要再確認** |
-| 6 | 日本の配送業者コード | 日本マーケットプレイスでは **CarrierCode が必須**。一覧にない業者は `Other`＋業者名 | 佐川急便の正式コードを実装前に確認し、設定ファイルで持つ | 要再確認 |
-| 7 | 在庫数の更新 | Listings Items API の `patchListingsItem`。既定のレート制限は 5回/秒程度（ページにより差あり） | 在庫0化・再開は `patchListingsItem` で行う。20商品なら制限に余裕あり | 公式（数値は要再確認） |
-| 8 | ドロップシッピングポリシー | 自社を販売者として表示する／他社を示す納品書・請求書・外装を出荷前に取り除く／返品は出品者が対応する／違反は出品停止の可能性 | 発注データに「送り主＝SFデリバリー」「同梱物なし」を必ず入れる（ManualAdapter の発注一覧にも表示） | 二次情報（セラーセントラル本文で要再確認） |
-| 9 | 商品名の文字数 | Amazon.co.jp では **2026-07-27 から商品名はスペース込み75文字以下**。補足情報は「商品のハイライト」（最大125文字）へ | 出品文言のタイトル生成で75文字チェックを必須にする。超える場合は用途表記を短くした候補を出す | 二次情報（要再確認） |
-| 10 | 認証 | LWA（Login with Amazon）のリフレッシュトークン方式 | `.env` に LWA の3値を置く | 公式 |
-
-出典：
-- [New: Introducing the Orders API v2026-01-01](https://developer-docs.amazon.com/sp-api/changelog/new-introducing-the-orders-api-v2026-01-01)
-- [Orders API Migration Guide](https://developer-docs.amazon.com/sp-api/docs/orders-api-migration-guide)
-- [Access Orders PII](https://developer-docs.amazon.com/sp-api/docs/access-orders-pii)
-- [Orders API v0 Use Case Guide](https://developer-docs.amazon.com/sp-api/docs/orders-api-v0-use-case-guide)
-- [Selling Partner API Roles](https://developer-docs.amazon.com/sp-api/docs/roles-faq)
-- [Protect Amazon API Applications with Data Retention and Recovery](https://developer-docs.amazon.com/sp-api/docs/protecting-amazon-api-applications-data-encryption-and-recovery)
-- [Key Security Control Guidance](https://developer-docs.amazon.com/sp-api/docs/guidance-to-address-key-security-controls-in-sp-api-integration)
-- [Submit shipment confirmation](https://developer-docs.amazon.com/sp-api/docs/submit-shipment-confirmation)
-- [CarrierCode value required in shipment confirmations for ... JP marketplaces](https://developer-docs.amazon.com/sp-api/changelog/carriercode-value-required-in-shipment-confirmations-for-br-mx-ca-sg-au-in-jp-marketplaces)
-- [Listings Items API Rate Limits](https://developer-docs.amazon.com/sp-api/docs/listings-items-api-rate-limits)
-- [SellerSprite：Amazon商品名の最適化（75文字ルール）](https://www.sellersprite.com/jp/blog/amazon-product-title-optimization)
-- [Amazon Seller Forums：Drop shipping policy reminder](https://sellercentral.amazon.com/forums/t/drop-shipping-policy-reminder/839620)
+- 版：v1.0（全面改訂・確認待ち）
+- 作成日：2026-12-08
+- 前提資料：「SFデリバリー」事業ページ（2026-12-08 更新版）
+- 旧版：無在庫直送モデルの設計は `docs/archive/dropship/design-v0.4.md`
 
 ---
 
-## 1. 設計方針
+## 0. 何が変わったか
 
-1. **安全側に倒す**：判断できないものは必ず「要確認」。ドライランが初期設定。
-2. **外部とつながる部分は差し替え式**：Amazon・仕入先・通知先は、インターフェースとモック実装を用意し、本物はあとで差し込む。
-3. **事実の置き場所は1か所**：締め時刻・手数料率・直送手数料・事業者名は設定ファイルに1回だけ書く。発注前チェックと出品文言が同じ値を使う。
-4. **個人情報は最小限**：住所・氏名は暗号化して保存し、ログ・通知・レポートには出さない。期限が来たら削除する。
-5. **小さく始めて伸ばす**：初期は SQLite＋VPS。リポジトリ層を分けておき、将来 PostgreSQL などへ移せるようにする。
+### 0-1. 事業の変更点（資料より）
 
-### 言語と実行環境
-- **Python 3.12**：SP-API のクライアントライブラリ（python-amazon-sp-api）がある、CSV・PDF・日付計算のライブラリが揃っている、読みやすく引き継ぎやすい。
-- **VPS ＋ systemd timer**：定期実行が遅れにくい（在庫1時間以内の反映を守れる）、SQLite と暗号化した PII を手元で安全に保管できる。月額1,000円前後。
+| 項目 | 旧（v0.4） | 新（v1.0） |
+|---|---|---|
+| 販売モデル | 無在庫直送（仕入先から購入者へ直送） | **在庫保有＋段階モデル**：検証は自宅保管・自己配送 → 基準を満たした商品は FBA へ移行 |
+| 出荷する人 | 仕入先 | 検証：**自分**／FBA：**Amazon** |
+| 仕入 | 注文ごとに1個ずつ発注 | **まとめて仕入**（検証は10候補×各10個、FBAは補充発注） |
+| 配送対象地域 | 北海道・沖縄・離島は対象外 | **方針撤回**（FBAは地域の対象外設定ができない） |
+| 利益の式 | 販売価格−原価−手数料−直送手数料 | **FBA・自己配送それぞれの限界利益の式**（保管料・返品・在庫リスク引当を含む） |
+| 必要なAPI権限 | 住所取得の制限付きロールが必須 | **必要になった時点で申請**（資料 8-4） |
+| 仕入先の条件 | 直送・自社名義・同梱物なしが必須 | 小ロット・追加発注が速い・在庫を確認できること |
+
+### 0-2. システムへの影響のまとめ
+
+| 区分 | 内容 |
+|---|---|
+| **新しく作る** | 商品の段階管理（検証→昇格／見切り→FBA）、在庫管理（自宅在庫・FBA在庫・入出庫の記録）、仕入（まとめ発注）の記録、FBA補充と滞留在庫のアラート、FBA・自己配送の利益計算、出品者指標の監視、月次の損益・回転率 |
+| **作り直す** | 注文処理（仕入先へ発注 → 自分で出荷する「出荷待ちリスト」へ）、利益計算、在庫の Amazon 反映（仕入先の販売状況 → 自宅在庫の数）、日次レポート、出品文言の発送表記 |
+| **そのまま使う** | 設定の読み込み、SQLiteリポジトリの土台、監査ログ、リトライ・レート制限、二重起動防止、通知（Slack）、ドライラン、営業日計算、出品文言の生成とチェックの大部分、定期実行の仕組み |
+| **やめる** | 仕入先への注文ごとの発注（Manual/CSV/Email/ApiAdapter）、直送の規約対応（送り主名義・同梱物の指示）、仕入先の販売状況による注文チェック、配送対象外地域、地域別直送手数料 |
 
 ---
 
-## 2. 全体構成図（データの流れ）
+## 1. 確認したい点（重要度順・10問）
+
+前回までに「推奨でOK」で決めた項目のうち、資料の「11. 未決定事項」に再び挙がっているものは、改めて確認します。推奨案のままでよければ「推奨でOK」で構いません。
+
+**Q1. 自己配送の配送方法（検証フェーズ）【最重要】**
+- 送料が自己配送の利益の式に入り、追跡番号の扱いも決まります。
+- **推奨**：全国一律料金で追跡できる方法（例：日本郵便のゆうパケット系、ヤマト運輸のネコポス系など、商品サイズに合わせて選ぶ）。全国一律なら地域で利益が変わらず、地域の制限も不要です。
+- 実際に使うサービスと料金（1個あたり）、梱包材の費用（1個あたり）を教えてください。
+
+**Q2. 購入者の住所の扱い（検証フェーズ）**
+- **推奨**：システムは住所を持たない。発送時の住所確認・納品書の印刷・出荷通知は、セラーセントラルの注文画面で行う。
+- 理由：検証は約100個と少量で、どのみちセラーセントラルで住所を見て梱包します。住所を持たなければ、制限付きロールの申請・個人情報の暗号化・削除処理が不要になり、資料の「必要になった時点で申請」とも合います。システムは「今日出荷する注文」と「期限・指標」を管理します。
+
+**Q3. 出荷通知（追跡番号の登録）をどこで行うか**
+- **推奨**：セラーセントラルで行い、システムは Amazon 側の出荷状態を読み取って記録する（Q2 と同じ理由。二重入力を避け、配送業者コードの問題も起きない）。
+- 代案：システムに追跡番号を入れて API で通知（旧設計の仕組みを流用できる）。
+
+**Q4. 検証フェーズの出荷作業日数（Amazon への設定値）**
+- 資料では「当日〜翌営業日を厳守」です。**推奨**：Amazon には **1営業日** を設定し、システムは「当日中の出荷」を目標にアラートを出す。
+
+**Q5. 見切り後の「それでも動かなければ撤退」の基準**
+- 資料：45日で5個未満なら値下げ、それでも動かなければ撤退。
+- **推奨**：値下げから **15日（検証開始から60日）** たっても合計5個未満なら「撤退を検討」と通知する。
+
+**Q6. 「残り3個でFBA納品を開始」の条件**
+- 昇格基準（30日以内に10個完売）は、10個を売り切るまで確定しません。一方で、FBA 納品は残り3個（＝7個売れた時点）で始める決まりです。
+- **推奨**：残り3個の時点で「このペースなら30日以内に完売する見込み」の商品に「FBA納品の準備を開始」と通知する。仕入先の在庫量・追加発注のリードタイムの確認（昇格の条件）は、人がチェックを入れる。
+
+**Q7. FBA の補充発注の基準**
+- 資料：想定販売日数で2週間分を切ったら追加発注。
+- **推奨**：「FBA在庫 ÷ 直近30日の1日平均販売数」が **14日＋仕入先の発送日数＋FBA納品にかかる日数** を下回ったら通知（届く前に切れないように、待ち時間を足す）。14日のままにすることもできます。
+
+**Q8. FBA への納品作業**
+- **推奨**：システムは「どの商品を何個納品すべきか」を出すだけにし、納品プランの作成はセラーセントラルで行う。納品した数をシステムに記録する。
+- 理由：FBA 納品の API は手順が多く、検証段階では手作業の方が確実です。自動化は扱う商品が増えてから検討します。
+
+**Q9. 値下げ・価格変更の反映方法**
+- **推奨**：システムは推奨価格（必要販売価格・値下げ案）を出し、価格の変更はセラーセントラルで人が行う。
+- 代案：承認したら API で価格を変更する（あとから追加できる）。
+
+**Q10. 前回決めた項目の引き継ぎ（資料では未決定）**
+| 項目 | 前回の決定 | 新モデルでの推奨 |
+|---|---|---|
+| SKU対応表の形式 | CSV | CSV のまま（商品マスタとして列を追加） |
+| 実行環境・通知先 | VPS ＋ Slack | そのまま |
+| 納品書の自動生成 | 作らない | 作らない（セラーセントラルで印刷できる） |
+| 個人情報の保存期間 | 配達後30日 | Q2 が推奨どおりなら**保存しない**ので不要 |
+| 高額注文・連続注文 | 2万円超・72時間3件で要確認 | 自分で出荷するため止めずに**通知のみ**（出荷前に自分で確認できる） |
+
+---
+
+## 2. 公式情報で確認すること（実装前）
+
+| # | 項目 | 理由 |
+|---|---|---|
+| 1 | FBA 配送代行手数料・在庫保管手数料の最新額 | 資料の表（2026-12-08確認）を設定ファイルに入れる。改定時は設定だけ直す |
+| 2 | Product Fees API（手数料見積もり）で、SKU ごとの実際の販売手数料・FBA 手数料を取得できるか | 資料のタスク「FBA手数料の実額を確認」を自動化できる |
+| 3 | FBA Inventory API で取れる在庫の区分（販売可能・入荷処理中・予約済みなど） | 補充判断に使う在庫数の定義 |
+| 4 | Orders API v2026-01-01 で FBA 注文（AFN）と出品者出荷注文（MFN）を区別して取れるか、出荷状態の項目 | 販売数の集計と、自己配送の出荷確認 |
+| 5 | 出品者指標（出荷遅延率など）を API・レポートで取得できるか | 取れなければ、自分のデータから計算した値で代用し、週1回セラーセントラルで照合 |
+| 6 | Listings Items API で出品者出荷の在庫数を更新する方法 | 自宅在庫の数を Amazon に反映する |
+| 7 | 在庫保管手数料の長期保管・追加手数料の条件（271日・365日など） | 滞留在庫アラートの閾値 |
+
+※ 前回の作業環境からは Amazon の開発者向け資料を開けませんでした。今回も開けない場合は、実装をモックで進め、資料を確認できる環境で API 部分を仕上げます。
+
+---
+
+## 3. 全体構成
+
+### 3-1. 業務の流れ
+
+```mermaid
+flowchart TB
+  subgraph 準備
+    A1[候補商品を登録<br/>サイズ・卸価格] --> A2[利益計算<br/>必要販売価格]
+    A2 --> A3[検証仕入を記録<br/>10個]
+  end
+  subgraph 検証フェーズ（自宅保管・自己配送）
+    A3 --> B1[入荷を記録<br/>自宅在庫+10]
+    B1 --> B2[出品・検証開始日]
+    B2 --> B3[注文取得<br/>出荷待ちリスト]
+    B3 --> B4[自分で梱包・出荷<br/>セラーセントラルで出荷通知]
+    B4 --> B5[自宅在庫−1<br/>販売数を集計]
+    B5 --> B6{段階判定}
+  end
+  B6 -- 残り3個・完売ペース --> C1[FBA納品を準備]
+  B6 -- 30日以内に10個完売 --> C2[昇格]
+  B6 -- 45日で5個未満 --> D1[値下げ案]
+  D1 -- 60日で5個未満 --> D2[撤退・在庫処分]
+  subgraph FBAフェーズ
+    C1 --> C3[FBA納品を記録]
+    C2 --> C3
+    C3 --> E1[FBA在庫・販売数を取得]
+    E1 --> E2{補充・滞留判定}
+    E2 -- 在庫が残り日数を下回る --> E3[追加発注の通知]
+    E2 -- 90日売れない在庫 --> E4[値下げ→返送→廃棄の検討]
+  end
+  E1 --> R[日次・月次レポート]
+  B5 --> R
+```
+
+### 3-2. データの流れ
 
 ```mermaid
 flowchart LR
   subgraph Amazon
-    AO[Orders API v2026-01-01]
-    AL[Listings Items API]
-    AS[出荷通知 API]
+    O[Orders API v2026-01-01<br/>FBA・自己配送の注文]
+    I[FBA Inventory API<br/>FBA在庫]
+    L[Listings Items API<br/>自己配送の在庫数]
+    F[Product Fees API<br/>手数料の見積もり]
   end
-
   subgraph 人
-    OP[運用者]
-    CSV1[SKU・商品マスタ CSV]
-    CSV2[販売状況・追跡番号 CSV]
+    M[商品マスタCSV]
+    P[仕入・入荷・棚卸・FBA納品の記録]
   end
-
   subgraph 本システム
-    J1[① 注文取得]
-    J2[② SKU対応付け]
-    J3[③ 発注前チェック]
-    J4[④ 発注アダプター]
-    J5[⑤ 追跡番号取り込み]
-    J6[⑥ 出荷通知]
-    J7[⑦ 日次レポート]
-    J8[⑧ 在庫・価格同期]
-    J9[⑨ 出品文言の生成]
-    DB[(SQLite<br/>PIIは暗号化)]
-    AUD[監査ログ]
+    S1[注文取得]
+    S2[在庫台帳]
+    S3[段階判定]
+    S4[補充・滞留判定]
+    S5[利益計算]
+    S6[レポート]
+    DB[(SQLite)]
   end
-
-  subgraph 仕入先
-    NS[NETSEA / Drop-カネイシ]
-  end
-
   SL[Slack]
-
-  AO --> J1 --> DB
-  CSV1 --> J2
-  DB --> J2 --> J3
-  J3 -- OK --> J4
-  J3 -- NG --> SL
-  J4 -- Manual: 発注一覧 --> OP --> NS
-  NS -- 追跡番号 --> OP --> CSV2 --> J5 --> DB
-  DB --> J6 --> AS
-  CSV2 --> J8 --> AL
-  CSV1 --> J9 --> OP
-  DB --> J7 --> SL
-  J1 & J3 & J4 & J5 & J6 & J8 & J9 -.-> AUD
+  O --> S1 --> S2
+  I --> S2
+  P --> S2
+  M --> S5
+  F --> S5
+  S2 --> L
+  S2 --> S3 --> SL
+  S2 --> S4 --> SL
+  S5 --> S6 --> SL
+  S1 & S2 & S3 & S4 --> DB
 ```
 
-### 実行スケジュール（初期値・設定で変更可）
+### 3-3. 実行スケジュール（初期値）
 
-| ジョブ | 間隔 | 備考 |
+| ジョブ | 間隔 | 内容 |
 |---|---|---|
-| ① 注文取得 → ② → ③ → ④ | 15分ごと | 1回の実行で「取得→チェック→発注一覧の更新」まで流す |
-| ⑤ 追跡番号の取り込み → ⑥ 出荷通知 | 30分ごと | CSV が置かれていれば取り込む |
-| 出荷期限アラート | 毎日 9:00 / 15:00 | 期限前日で追跡番号なし → Slack |
-| ⑧ 在庫・価格同期 | 1時間ごと | 販売状況 CSV の変更を反映 |
-| ⑦ 日次レポート | 毎日 8:00 | 前日分 |
-| PII 削除 | 毎日 3:00 | 期限切れの住所・氏名を削除 |
-| DB バックアップ | 毎日 3:30 | 7世代保持（バックアップ内の PII も暗号化済み） |
-| 死活監視 | 1時間ごと | 直近の正常終了が一定時間ない → Slack |
+| 注文取得 | 15分ごと | 新しい注文を保存。自己配送の注文は「出荷待ち」に入れ、自宅在庫を引き当てる |
+| 出荷リマインド | 毎日 9時・14時 | 今日中に出荷すべき注文を通知（期限切れ間近は強調） |
+| 在庫同期 | 1時間ごと | FBA 在庫を取得し、自宅在庫の数を Amazon の出品に反映 |
+| 段階・補充・滞留の判定 | 毎日 7時 | 昇格・見切り・FBA納品準備・補充・滞留の通知 |
+| 日次レポート | 毎日 8時 | 前日の受注・売上・推定利益・在庫・アラート |
+| 月次レポート | 毎月1日 8時 | 月次損益・回転率・保管料・価格見直し案 |
+| 死活監視・バックアップ | 1時間ごと／毎日3時 | 旧設計のまま |
 
 ---
 
-## 3. ディレクトリ構成
+## 4. 主要モジュール
 
-```
-dropship/
-├── pyproject.toml
-├── .env.example                 # 認証情報のひな形（値は空）
-├── config/
-│   ├── settings.yaml            # 閾値・間隔・通知先・ドライラン
-│   ├── business.yaml            # 事業者名・締め時刻・出荷日数・休業日
-│   ├── shipping_fees.yaml       # 地域別直送手数料・離島の郵便番号
-│   └── ng_words.yaml            # 出品文言の禁止表現
-├── data/                        # 運用者が編集・投入するファイル（git管理外）
-│   ├── sku_master.csv           # SKU対応表＋商品マスタ
-│   ├── inbox/                   # 追跡番号CSV・販売状況CSVの投入口
-│   ├── outbox/                  # 発注一覧・要確認一覧・出品文言の出力先
-│   └── db/app.sqlite3
-├── src/dropship/
-│   ├── cli.py                   # コマンドの入口（dropship run-orders など）
-│   ├── config.py                # 設定の読み込みと検証
-│   ├── domain/                  # 業務ルール（外部に依存しない）
-│   │   ├── models.py            # Order, OrderItem, Sku, Supplier ... のデータ型
-│   │   ├── status.py            # 注文ステータスと遷移ルール
-│   │   ├── profit.py            # 利益計算・必要販売価格
-│   │   ├── checks.py            # 発注前チェック（1チェック＝1関数）
-│   │   ├── deadline.py          # 営業日・締め時刻・出荷期限の計算
-│   │   ├── region.py            # 配送先地域の判定（本州等/北海道/沖縄/離島）
-│   │   └── listing.py           # 出品文言の生成と表記チェック
-│   ├── services/                # 工程ごとの処理（domain と adapters をつなぐ）
-│   │   ├── fetch_orders.py      # ①
-│   │   ├── map_skus.py          # ②
-│   │   ├── precheck.py          # ③
-│   │   ├── place_orders.py      # ④
-│   │   ├── tracking.py          # ⑤⑥
-│   │   ├── alerts.py            # 出荷期限アラート
-│   │   ├── report.py            # ⑦
-│   │   ├── inventory_sync.py    # ⑧
-│   │   ├── listing_service.py   # ⑨
-│   │   └── pii_retention.py     # PII 削除
-│   ├── adapters/
-│   │   ├── amazon/
-│   │   │   ├── base.py          # AmazonClient インターフェース
-│   │   │   ├── spapi.py         # 本物（SP-API）
-│   │   │   └── mock.py          # モック（fixtures を返す）
-│   │   ├── suppliers/
-│   │   │   ├── base.py          # SupplierAdapter インターフェース
-│   │   │   ├── manual.py        # ManualAdapter（初期のデフォルト）
-│   │   │   ├── csv_adapter.py   # CsvAdapter
-│   │   │   ├── email_adapter.py # EmailAdapter
-│   │   │   └── api_adapter.py   # ApiAdapter（インターフェースのみ）
-│   │   ├── notify/
-│   │   │   ├── base.py
-│   │   │   ├── slack.py
-│   │   │   └── console.py       # ドライラン・テスト用
-│   │   └── pdf/delivery_note.py # 自社名義の納品書（初期はOFF）
-│   ├── repository/
-│   │   ├── base.py              # リポジトリのインターフェース
-│   │   └── sqlite.py            # SQLite 実装（マイグレーション含む）
-│   ├── infra/
-│   │   ├── retry.py             # 指数バックオフ・レート制限
-│   │   ├── lock.py              # 二重起動の防止
-│   │   ├── crypto.py            # PII の暗号化
-│   │   ├── masking.py           # ログ用マスク
-│   │   └── logging.py           # 構造化ログ（PII マスク済み）
-│   └── audit.py                 # 監査ログの記録
-├── tests/
-│   ├── fixtures/                # サンプル注文・SKU表・CSV
-│   ├── unit/
-│   └── integration/
-├── deploy/systemd/              # *.service / *.timer
-└── docs/
-```
+旧設計の層の分け方（domain / services / adapters / repository / infra）は変えません。
 
-### 主要モジュールの責務
-
-| 層 | 責務 | 依存してよいもの |
-|---|---|---|
-| `domain` | 業務ルールだけを書く。利益計算・チェック・ステータス遷移・期限計算・文言生成。**外部APIもDBも知らない** | なし |
-| `services` | 工程ごとの手順。データを読み、domain で判断し、adapters で外部へ書き、repository に保存し、監査ログを残す | domain, adapters（インターフェース）, repository |
-| `adapters` | 外部との通信。Amazon・仕入先・Slack・PDF。ドライラン時は書き込み系を実行しない | infra |
-| `repository` | 保存と読み出し。SQL はここだけ | infra |
-| `infra` | リトライ・ロック・暗号化・マスク・ログ | なし |
+| 層 | モジュール | 責務 | 旧設計から |
+|---|---|---|---|
+| domain | `profit.py` | FBA・自己配送の限界利益、必要販売価格、保管料・返品・在庫リスクの計算 | 作り直し |
+| domain | `fba_fees.py` | サイズ・重量・価格から FBA 配送代行手数料の区分を決める | 新規 |
+| domain | `lifecycle.py` | 商品の段階と遷移ルール（昇格・見切り・撤退・FBA移行） | 新規 |
+| domain | `inventory.py` | 在庫台帳の計算（自宅・FBA・入荷待ち）、残り日数、滞留日数（先入れ先出し） | 新規 |
+| domain | `metrics.py` | 出荷遅延率などの出品者指標を自分のデータから計算 | 新規 |
+| domain | `listing.py` | 出品文言の生成とチェック。発送表記を「自己配送」「FBA」に切り替え | 修正 |
+| domain | `status.py` | 自己配送の注文のステータス | 作り直し |
+| domain | `deadline.py` | 営業日・出荷期限 | そのまま |
+| services | `fetch_orders.py` | 注文取得。FBA 注文は販売記録のみ、自己配送注文は出荷待ちへ | 修正 |
+| services | `shipping.py` | 出荷待ちリスト、出荷済みの検出、出荷リマインド | 新規（旧 tracking を整理） |
+| services | `purchasing.py` | 仕入（まとめ発注）・入荷・棚卸・FBA納品の記録 | 新規 |
+| services | `inventory_sync.py` | FBA 在庫の取得、自宅在庫の Amazon 反映 | 作り直し |
+| services | `advisor.py` | 段階・補充・滞留の判定と通知 | 新規 |
+| services | `report.py` | 日次・月次レポート | 作り直し |
+| adapters | `amazon/` | Orders・FBA Inventory・Listings・Product Fees（本物とモック） | 拡張 |
+| adapters | `suppliers/` | 注文ごとの発注アダプター | **削除** |
 
 ---
 
-## 4. データモデル
-
-### 4.1 テーブル一覧
+## 5. データモデル
 
 ```mermaid
 erDiagram
-  suppliers ||--o{ skus : "供給する"
-  orders ||--|{ order_items : "含む"
-  orders ||--o| order_pii : "個人情報（暗号化）"
-  skus ||--o{ order_items : "対応する"
-  orders ||--o{ check_results : "判定"
-  orders ||--o{ purchase_orders : "発注"
-  purchase_orders ||--o{ shipments : "出荷"
-  skus ||--o{ supplier_snapshots : "販売状況・価格"
-  skus ||--o{ listing_drafts : "出品文言"
-  orders ||--o{ audit_logs : "記録"
+  suppliers ||--o{ products : "仕入れる"
+  products ||--o{ purchase_lines : ""
+  purchases ||--|{ purchase_lines : "含む"
+  products ||--o{ inventory_moves : "在庫の増減"
+  products ||--o{ phase_history : "段階の履歴"
+  products ||--o{ price_history : "価格の履歴"
+  orders ||--|{ order_items : ""
+  products ||--o{ order_items : ""
+  products ||--o{ fba_inventory_snapshots : ""
+  fba_inbounds ||--|{ fba_inbound_lines : ""
+  products ||--o{ listing_drafts : ""
 ```
 
-### 4.2 各テーブルの主な列
+### 5-1. 商品マスタ `products`（CSV が正本 → 読み込み）
 
-**suppliers（仕入先）**
 | 列 | 説明 |
 |---|---|
-| id | 例：`kaneishi` |
-| name | 仕入先名（Amazon・購入者には出さない） |
-| order_method | manual / csv / email / api |
-| cutoff_time | 当日処理の締め時刻（例：12:00） |
-| lead_days | 発注から出荷までの営業日数（例：1） |
-| holidays | 休業日（カレンダー） |
-| stock_mode | `quantity`（在庫数あり）/ `status_only`（販売状況のみ。カネイシ） |
-| stock_max_age_hours | 在庫・販売状況の鮮度の上限（status_only は 168時間＝7日） |
-| fee_table_id | 直送手数料表（shipping_fees.yaml のキー） |
+| sku / asin | Amazon のキー |
+| supplier_id / supplier_item_code | 仕入先と品番（セット内訳は「品番A:1\|品番B:1」） |
+| units_per_set | 1販売単位に入る仕入単位の数（例：洋服カバー2セット → 2） |
+| unit_cost_incl_tax | 仕入単位あたりの卸価格（税込）。**C = unit_cost × units_per_set** |
+| package_l_cm / package_w_cm / package_h_cm / package_weight_g | **梱包後**の寸法・重量（FBA 手数料区分と保管料の計算に使う） |
+| referral_fee_rate | 販売手数料率（空欄なら15%） |
+| risk_rate | 在庫リスク引当率（空欄なら5%。未検証の新商品・季節品は10%） |
+| self_ship_method | 自己配送の配送方法（設定ファイルの名前。Q1） |
+| sale_price | 現在の販売価格 |
+| active | 出品中か |
+| 出品文言用の列 | 旧設計と同じ（brand_series, product_name, set_items, … spec_source, image_reuse_allowed） |
 
-**skus（SKU対応表＋商品マスタ）** — `data/sku_master.csv` から読み込む。CSV が正本。
-| 列 | 説明 |
-|---|---|
-| sku / asin | Amazon 側のキー |
-| supplier_id / supplier_item_code | 仕入先と仕入先品番 |
-| units_per_set | セットの個数（原価計算に使う） |
-| wholesale_price_incl_tax | 1個あたりの卸価格（税込） |
-| referral_fee_rate | 手数料率（空欄なら既定15%） |
-| sale_price | 現在の Amazon 販売価格 |
-| active | 出品中かどうか |
-| 出品文言用の列 | brand_series, product_name, set_pattern, set_items, usage_title, usage_text, material, size, content, origin, color, how_to_use, spec_source, image_reuse_allowed（`requirements-listing.md` 2章） |
+`phase`（段階）・検証開始日などはシステムが DB で管理し、CSV には持たない（人が書き換えて食い違うのを防ぐ）。段階の変更はコマンドで行い、履歴に残す。
 
-**orders（注文）**
-| 列 | 説明 |
-|---|---|
-| amazon_order_id | **一意キー**（冪等性の要） |
-| status | 内部ステータス（5章） |
-| amazon_status | Amazon 側の状態（Pending / Unshipped / Shipped / Canceled など） |
-| purchased_at / ship_by / deliver_by | 注文日時・出荷期限・配達期限 |
-| order_total_incl_tax / shipping_charged | 注文金額・購入者が払った送料 |
-| region | 本州等 / 北海道 / 沖縄 / 離島 / 不明 |
-| buyer_hash / address_hash | 連続注文の判定用ハッシュ（**元の値は持たない**） |
-| pii_status | none（ロール未承認）/ stored / purged |
-| version | 楽観ロック用 |
+### 5-2. その他のテーブル
 
-**order_pii（個人情報・暗号化）**
-| 列 | 説明 |
-|---|---|
-| amazon_order_id | |
-| encrypted_payload | 氏名・住所・電話番号を暗号化して1列に |
-| purge_after | 削除予定日時（配達完了＋30日） |
+| テーブル | 主な列 | 説明 |
+|---|---|---|
+| suppliers | id, name, lead_days（発注→自宅着）, ship_fee_rule, holidays | `config/suppliers.yaml` が正本 |
+| purchases | id, supplier_id, ordered_at, received_at, shipping_fee, status（発注済／入荷済／キャンセル） | まとめ仕入。送料は明細の数量で按分して **s1** にする |
+| purchase_lines | purchase_id, sku, qty（仕入単位）, unit_cost | |
+| inventory_moves | id, sku, at, location（home / fba / transit_fba）, qty（＋入庫／−出庫）, reason（purchase_receive / self_ship_sale / fba_inbound_send / fba_inbound_receive / adjust / return / dispose）, ref, unit_cost | **在庫台帳**（追記のみ）。自宅在庫＝home の合計。先入れ先出しで滞留日数と原価を出す |
+| fba_inbounds | id, created_at, shipped_at, received_at, shipping_fee, status | FBA 納品の記録。送料を数量で按分して **s2** にする |
+| fba_inbound_lines | inbound_id, sku, qty | |
+| fba_inventory_snapshots | sku, observed_at, fulfillable, inbound, reserved, unfulfillable | FBA Inventory API の値 |
+| orders | amazon_order_id（一意）, channel（AFN=FBA / MFN=自己配送）, status, amazon_status, purchased_at, ship_by, order_total, shipped_at | **購入者の個人情報は持たない**（Q2 推奨） |
+| order_items | amazon_order_id, order_item_id, sku, qty, item_price | |
+| phase_history | sku, at, from_phase, to_phase, reason, actor | 段階の変更履歴 |
+| price_history | sku, at, price, reason（初回／値下げ／見直し） | 値下げの効果を測る |
+| listing_drafts | 旧設計のまま | |
+| audit_logs / kv | 旧設計のまま | |
 
-**order_items（注文明細）**：amazon_order_id, order_item_id, sku, asin, quantity, item_price, item_tax
-
-**check_results（判定結果）**：amazon_order_id, run_id, check_name, passed, reason, values_json（判定に使った数値。PII なし）, created_at
-
-**purchase_orders（発注）**
-| 列 | 説明 |
-|---|---|
-| id | 発注ID |
-| amazon_order_id / supplier_id | |
-| idempotency_key | `{amazon_order_id}:{supplier_id}` **一意**（二重発注防止） |
-| method | manual / csv / email / api |
-| status | prepared（発注一覧に出した）/ placed（発注済）/ failed / cancelled |
-| placed_at / placed_by | 発注日時と実行者（Manual は人の名前） |
-| supplier_ref | 仕入先側の注文番号 |
-| ship_from_name | 送り主名（常に `business.yaml` の屋号） |
-| no_inserts | 同梱物なし指示（常に true） |
-
-**shipments（出荷）**
-| 列 | 説明 |
-|---|---|
-| purchase_order_id | |
-| carrier_code / carrier_name | 例：佐川急便 |
-| tracking_number | |
-| shipped_at | |
-| amazon_confirmed_at | 出荷通知が成功した日時。**値があれば再送しない**（二重通知防止） |
-| confirm_attempts / last_error | |
-| 一意制約 | (purchase_order_id, tracking_number) |
-
-**supplier_snapshots（販売状況・価格のスナップショット）**：sku, observed_at, source（csv / api / manual）, sale_status（販売中 / 要確認 / 販売終了）, quantity（status_only なら空）, wholesale_price_incl_tax
-
-**listing_drafts（出品文言の下書き）**：sku, version, title, bullets_json, description, computed_price, check_report_json, status（下書き / 承認済 / 差し戻し / 反映済）, approved_by, approved_at
-
-**audit_logs（監査ログ）**
-| 列 | 説明 |
-|---|---|
-| id / at | |
-| run_id | 1回の実行単位 |
-| actor | system / 人の名前 |
-| entity / entity_id | 例：order / 503-xxxx |
-| action | fetched / checked / status_changed / po_prepared / po_placed / tracking_imported / ship_confirmed / listing_approved / pii_purged ... |
-| from_status / to_status | |
-| detail_json | 判断の理由と数値（**PII は入れない**） |
-| dry_run | ドライランでの記録か |
-
-監査ログは追記のみ（更新・削除しない）。PII 削除後も残る。保存は最低12か月。
+旧設計の `order_pii`・`purchase_orders`（注文ごとの発注）・`shipments`・`supplier_snapshots` は廃止する（Q2・Q3 が推奨どおりの場合）。
 
 ---
 
-## 5. 注文のステータス遷移
+## 6. 状態の遷移
+
+### 6-1. 商品の段階
 
 ```mermaid
 stateDiagram-v2
-  [*] --> FETCHED: ① 取得
-  FETCHED --> WAITING_PAYMENT: Amazon側がPending
-  WAITING_PAYMENT --> FETCHED: Unshippedになった
-  FETCHED --> NEEDS_REVIEW: ② SKU対応なし
-  FETCHED --> CHECKED_OK: ③ 全チェックOK
-  FETCHED --> NEEDS_REVIEW: ③ 1つでもNG
-
-  NEEDS_REVIEW --> CHECKED_OK: 人が承認
-  NEEDS_REVIEW --> CANCELLED: 人がキャンセル判断
-
-  CHECKED_OK --> AWAITING_MANUAL_ORDER: ④ Manual：発注一覧に掲載
-  CHECKED_OK --> ORDERED: ④ CSV/メール/API で発注成功
-  CHECKED_OK --> NEEDS_REVIEW: ④ 発注失敗
-  AWAITING_MANUAL_ORDER --> ORDERED: 人が発注完了を記録
-
-  ORDERED --> SHIPPED: ⑤ 追跡番号を取り込み
-  ORDERED --> NEEDS_REVIEW: 仕入先から欠品・出荷不可の連絡
-
-  SHIPPED --> SHIP_CONFIRMED: ⑥ Amazonへ出荷通知 成功
-  SHIPPED --> NEEDS_REVIEW: ⑥ 通知が繰り返し失敗
-
-  SHIP_CONFIRMED --> COMPLETED: 配達完了＋PII削除
-
-  FETCHED --> CANCELLED: Amazon側でキャンセル
-  CHECKED_OK --> CANCELLED: Amazon側でキャンセル
-  AWAITING_MANUAL_ORDER --> CANCELLED: Amazon側でキャンセル
-  ORDERED --> CANCEL_AFTER_ORDER: Amazon側でキャンセル（発注済）
-  CANCEL_AFTER_ORDER --> CANCELLED: 人が仕入先対応を完了
-  COMPLETED --> [*]
-  CANCELLED --> [*]
+  [*] --> CANDIDATE: 商品マスタに登録
+  CANDIDATE --> VERIFY_STOCKING: 検証仕入を記録
+  VERIFY_STOCKING --> VERIFYING: 入荷・出品（検証開始日）
+  VERIFYING --> PROMOTING: 30日以内に10個完売 or 残り3個で完売ペース＋人の確認
+  VERIFYING --> MARKDOWN: 45日で5個未満 → 値下げを記録
+  MARKDOWN --> PROMOTING: 持ち直して基準を満たす
+  MARKDOWN --> WITHDRAWING: 60日で5個未満（Q5）
+  PROMOTING --> FBA: FBAへの納品が受領された
+  FBA --> FBA: 補充発注・補充納品
+  FBA --> WITHDRAWING: 採算が合わない・滞留が解消しない
+  WITHDRAWING --> ENDED: 在庫0
+  CANDIDATE --> ENDED: 見送り
+  ENDED --> [*]
 ```
 
-| 内部ステータス | 日本語表示 | 意味 |
+| 段階 | 日本語 | 主な判定・通知 |
 |---|---|---|
-| FETCHED | 取得済 | 保存した。まだ判定していない |
-| WAITING_PAYMENT | 支払待ち | Amazon 側が Pending。何もしない |
-| NEEDS_REVIEW | 要確認 | 人の判断が必要。理由は check_results にある |
-| CHECKED_OK | チェック済 | 自動発注してよい |
-| AWAITING_MANUAL_ORDER | 発注待ち（手動） | 発注一覧に出した。人が仕入先サイトで発注する |
-| ORDERED | 発注済 | 仕入先に発注した |
-| SHIPPED | 出荷済 | 追跡番号を受け取った |
-| SHIP_CONFIRMED | 通知済 | Amazon に出荷通知した |
-| COMPLETED | 完了 | 配達完了・PII 削除済み |
-| CANCEL_AFTER_ORDER | 発注後キャンセル | 仕入先への連絡・受取拒否などが必要（要確認扱いで通知） |
-| CANCELLED | キャンセル | 終了 |
+| CANDIDATE | 候補 | 必要販売価格の計算、利益率20%を満たすか |
+| VERIFY_STOCKING | 検証仕入中 | 仕入先の発送日数を過ぎても入荷がなければ通知 |
+| VERIFYING | 検証中 | 経過日数と販売数。残り3個で完売ペースなら「FBA納品の準備」、30日で10個完売なら「昇格」、45日で5個未満なら「値下げ」 |
+| MARKDOWN | 値下げ中 | 値下げ後の販売数。60日で5個未満なら「撤退検討」 |
+| PROMOTING | 昇格（FBA移行中） | 仕入先の在庫量・追加発注リードタイムを人が確認済みか。FBA 納品の進み具合 |
+| FBA | FBA販売中 | 補充（残り日数）、滞留（納品後90日）、月次の回転率と保管料 |
+| WITHDRAWING | 撤退中 | 在庫処分の進み具合 |
+| ENDED | 終了 | 自宅の保管枠が空いた → 次の候補の検証枠に使う |
 
-- 遷移は `domain/status.py` の表に書かれたものだけ許可する。表にない遷移はエラーにして要確認へ。
-- すべての遷移を監査ログに記録する。
+- 「検証枠」（自宅で同時に検証する商品数）は設定で持つ（初期値10）。枠が空いたら通知する。
+- 段階の変更は、条件を満たしたらシステムが**通知して人がコマンドで確定**する（勝手に段階を進めない）。例外として、FBA 納品の受領を検出したら PROMOTING → FBA は自動で進める。
 
----
+### 6-2. 自己配送の注文
 
-## 6. 工程ごとの処理
-
-### ① 注文取得
-- `searchOrders`（v2026-01-01）で、**前回取得時刻 − 重なり幅（既定30分）** 以降に更新された FBM 注文を取得する。取りこぼしを防ぐために重ねて取り、重複は②の手前で吸収する。
-- `amazon_order_id` で UPSERT。新規なら FETCHED、既存なら `amazon_status` と期限だけ更新（内部ステータスは戻さない）。
-- Amazon 側がキャンセルになった注文は、現在の内部ステータスに応じて CANCELLED か CANCEL_AFTER_ORDER へ。
-- **住所なしモード**（ロール未承認）：住所が返らない。地域・連続注文の判定ができないため、これらのチェックは「判定不能」としてNGにせず、**発注一覧に「セラーセントラルで住所を確認」と表示**する。地域の追加手数料は、人が発注時に地域を入力して再判定する。
-- 住所を取得できた場合は、地域判定とハッシュ作成を済ませてから、暗号化して `order_pii` に保存する。
-
-### ② SKU 対応付け
-- `sku_master.csv` を読み込んで検証する（必須列・数値・重複 SKU）。エラーなら**前回の正常版を使い続け**、Slack に通知する。
-- 注文明細の SKU が表にない → NEEDS_REVIEW（理由：対応表にないSKU）。
-
-### ③ 発注前チェック
-各チェックは「OK / NG＋理由＋判定に使った値」を返す。1つでもNGなら NEEDS_REVIEW。
-
-| チェック | 内容 | 初期値 |
-|---|---|---|
-| 対象範囲 | 数量1・SKU1種・仕入先1社 | ON |
-| 在庫鮮度 | quantity 型：在庫 ≧ 1 かつ取得から X 時間以内 ／ status_only 型：販売状況が「販売中」かつ最終確認から **7日以内** | 鮮度 2時間 / 7日 |
-| 利益 | `(販売価格＋受取送料 − 原価×個数 − 地域別直送手数料 − 手数料 − 返品引当) ÷ 販売価格 ≧ 閾値`（すべて税込） | 閾値20%・手数料15%・返品引当0%（7章1の決定） |
-| 出荷期限 | 今の時刻と締め時刻・仕入先の休業日・日本の祝日から「仕入先の出荷予定日」を計算し、Amazon の出荷期限以内か | 12:00締め・+1営業日 |
-| 高額注文 | 注文合計 ≦ 上限 | 20,000円 |
-| 連続注文 | 同一 buyer_hash / address_hash で、注文日時の**前後**72時間に3件以上 → NG（該当する注文はすべて要確認） | 72時間・3件 |
-| 配送地域 | **北海道・沖縄・離島は配送対象外 → NG**（設定 `shipping.excluded_regions`）。地域「不明」→ NG（住所なしモードを除く。発注一覧に「対象外の地域なら発注しない」と表示） | 北海道・沖縄・離島 |
-| 出品状態 | SKU が active でない、仕入先が販売終了 → NG | |
-| 特殊な注文 | ギフト指定・配送日時指定など → NG | |
-
-- 利益の閾値を「注文ごとの判定」でも割った場合は、⑧の価格見直し候補にも載せる。
-- 返品引当は注文時チェックでは0%（7章1の決定）。運営文書の式（÷0.65）で付けた価格は、本州等への注文でちょうど利益率20%になる。
-
-### ④ 仕入先への発注（アダプター方式）
-
-```python
-class SupplierAdapter(Protocol):
-    def prepare(self, po: PurchaseOrder, order: OrderView) -> PreparedOrder: ...
-    def place(self, prepared: PreparedOrder, dry_run: bool) -> PlaceResult: ...
-    def cancel(self, po: PurchaseOrder, dry_run: bool) -> CancelResult: ...
+```mermaid
+stateDiagram-v2
+  [*] --> FETCHED: 取得
+  FETCHED --> WAITING_PAYMENT: Amazon側が支払待ち
+  WAITING_PAYMENT --> FETCHED: 支払確定
+  FETCHED --> TO_SHIP: SKUあり・自宅在庫を引き当て
+  FETCHED --> NEEDS_REVIEW: SKU不明・在庫不足
+  NEEDS_REVIEW --> TO_SHIP: 人が解決
+  TO_SHIP --> SHIPPED: Amazon側で出荷済みを検出（Q3）
+  SHIPPED --> DONE: 配達完了
+  FETCHED --> CANCELLED: キャンセル
+  TO_SHIP --> CANCELLED: キャンセル（在庫を戻す）
+  NEEDS_REVIEW --> CANCELLED
 ```
 
-- `OrderView` は発注に必要な項目だけ。住所はアダプターの中でだけ復号する。
-- 発注データには常に次を含める：**送り主＝SFデリバリー（business.yaml から）**、**仕入先の納品書・請求書・価格表・販促物を同梱しない指示**、自社名義の納品書（設定ONのときのみ）。
-- 二重発注防止：`purchase_orders.idempotency_key` に一意制約。すでに prepared / placed があれば何もしない。
-- **ManualAdapter（初期のデフォルト）**
-  - `data/outbox/manual_orders.csv`（＋通知に件数と一覧の場所）に、発注待ちを一覧で出す：注文ID、出荷期限、出荷予定日、仕入先品番と数量、地域、送り主名、同梱物なし指示、住所の確認方法。**一覧には個人情報を書かない**。
-  - 住所は `dropship po address <注文ID> --by <名前>` で画面にだけ表示する（閲覧したことを監査ログに残す）。住所なしモードではセラーセントラルで確認する。
-  - SKUの `supplier_item_code` は「品番」または「品番A:1|品番B:1」（1セットの内訳）で書く。
-  - 人が NETSEA で発注したら、`dropship po mark-placed <注文ID> --ref <仕入先注文番号>` で記録する（CSV にまとめて書き込んで取り込むこともできる）。
-- CsvAdapter / EmailAdapter：仕入先ごとのテンプレートで CSV・メールを作る。送信はドライランでは行わず、`outbox/` に保存だけする。
-- ApiAdapter：インターフェースのみ。
-
-> **成功基準との関係**：最初の仕入先（NETSEA 経由の Drop-カネイシ）はサイトでの発注になるため、発注そのものは人の作業が残る。「受注から発注まで人を介さない」は、CSV・メール・API で発注できる仕入先から達成される。カネイシについても、受注の取得・判定・発注一覧の作成までは自動になる。
-
-### ⑤ 追跡番号の取り込み
-- 取り込み口：`data/inbox/tracking_*.csv`（注文ID, 配送業者, 追跡番号, 出荷日）とコマンドでの手入力。将来はメール・API。
-- 検証：配送業者が設定の一覧にあるか、追跡番号の形式（佐川急便は数字12桁 など。設定で持つ）。NG なら要確認。
-- 取り込んだら ORDERED → SHIPPED。
-
-### ⑥ Amazon への出荷通知
-- `shipments.amazon_confirmed_at` が空のものだけ送る。成功したら日時を記録し、二度と送らない。
-- 失敗はリトライ（8章）。繰り返し失敗したら NEEDS_REVIEW＋Slack。
-- **Orders API v0 の confirmShipment を使う**（2026-12時点の廃止予定一覧に含まれていない。v2026-01-01 に代替は見当たらない）。
-- 日本の CarrierCode は、セラーセントラルのヘルプ「フィードで複数の出荷を確認する」の一覧で確認して `config/carriers.yaml` に入れる。**未設定（TODO_VERIFY）の間は本番送信を止める**。
-
-### 出荷期限アラート
-- 出荷期限の**前日**になっても SHIPPED になっていない注文 → Slack に「注文ID・出荷期限・現在のステータス・仕入先」を通知。
-- 当日の朝にもう一度、期限切れ直前は強調して通知。
-
-### ⑦ 日次レポート（Slack）
-- 受注件数、売上、推定利益と利益率（広告費は設定した月額を日割りで差し引いた値も表示）、要確認の件数と内訳、発送遅延（期限超過・期限が近い注文）、エラー件数、ドライランかどうか。
-- 個人情報は含めない。
-
-### ⑧ 在庫・価格の同期
-- 入力：`data/inbox/supplier_status_*.csv`（SKU, 販売状況, 卸価格, 確認日）。カネイシのように在庫数がない仕入先は、運用者が週1回（＋受注時）NETSEA で確認した結果を入れる。在庫数を提供する仕入先は quantity で取り込む。
-- 販売終了・要確認・鮮度切れ → Amazon の在庫を0にする（`patchListingsItem`）。販売中に戻れば、設定した在庫数（既定3）に戻す。
-- 卸価格が変わったら利益を再計算し、閾値を下回ったら設定に従って「出品停止（在庫0）」か「通知のみ」。初期値は**通知のみ**（PDFの順序：値上げ → セット変更 → 停止 を人が判断するため）。
-- 出品停止・再開はすべて監査ログに残し、Slack に通知する。
-
-### ⑨ 出品文言の生成
-- 詳細は `docs/requirements-listing.md`。
-- 追加：タイトルは**75文字以下**を必須チェックにする（0章#9）。PDFの記入例（Nicott 3種セット）は73文字で、ぎりぎり収まる。
-- コマンド：`dropship listing generate --sku ...` → `outbox/listings/` に確認用 CSV とテキストを出力。`dropship listing approve <sku> --by <名前>` で承認。
-
-### PII の削除
-- 毎日、`purge_after` を過ぎた `order_pii` を削除し、`orders.pii_status = purged` にする。
-- 配達日が取れない注文は「出荷日＋配達予定日数＋30日」を期限にする（安全側）。
-- 削除は監査ログに記録する（どの注文のPIIを、いつ消したか。中身は記録しない）。
+- 自宅在庫の引き当ては TO_SHIP になった時点で行い、キャンセルなら戻す（台帳に記録）。
+- FBA の注文（AFN）は、出荷を Amazon が行うため状態管理はせず、販売数と売上の記録だけにする。
 
 ---
 
-## 7. 未確定事項（フェーズ3に入る前に決めたい）
+## 7. 利益計算（資料 3章）
 
-1. ~~販売価格の式と利益チェックの食い違い~~ → **(b) で決定（2026-12-07）**：販売価格の式は運営文書のまま `(卸価格×個数＋直送手数料) ÷ 0.65`。注文時の利益チェックでは返品引当を **0%** とする。日次レポートの推定利益にだけ、参考値として返品引当3%を差し引いた値も併記する（設定 `report_return_reserve_rate`）。
-2. **出荷通知の API**（0章#5）と**佐川急便の CarrierCode**（0章#6）：フェーズ3の手順5の前に、こちらで最新のリファレンスを確認する。
-3. **商品名75文字ルール**：二次情報のため、セラーセントラルの「商品名の要件」を確認していただきたい。
-4. ~~北海道宛ての注文は既定で要確認になる~~：運営文書の式（本州等の手数料693円で価格設定）だと、北海道宛て（990円）の利益率は約15%（例：5,690円の商品で14.9%）となり、下限20%を下回る。→ (b) で一度決定したが、**同日、北海道・沖縄・離島を配送対象外にする方針に変更**（`shipping.excluded_regions`）。地域別の利益率下限の仕組みは残すが、設定は空にした。
-5. **離島の判定は郵便番号リスト頼み**：`config/shipping_fees.yaml` の `remote_island_postal_prefixes` が空のままだと、離島への注文を本州等として扱ってしまう。Amazonの配送設定で離島を対象外にしたうえで、仕入先の離島リストを入れておく。
+### 7-1. 記号と初期値（`config/profit.yaml`）
 
----
-
-## 8. 共通の仕組み
-
-### 冪等性
-| 操作 | 二重実行を防ぐ仕組み |
-|---|---|
-| 注文の保存 | `amazon_order_id` の一意制約＋UPSERT |
-| 発注 | `purchase_orders.idempotency_key` の一意制約。prepared / placed があれば何もしない |
-| 出荷通知 | `amazon_confirmed_at` があれば送らない。送信前に「送信中」を記録し、結果が不明な場合は Amazon 側の注文状態を確認してから再送を判断 |
-| 在庫更新 | 「最後に送った在庫数」を記録し、同じ値なら送らない |
-| 二重起動 | ジョブごとのロックファイル（`infra/lock.py`） |
-
-### ドライラン
-- `settings.yaml` の `dry_run: true` が初期値。コマンドの `--dry-run / --no-dry-run` で上書きできる。
-- ドライラン中は Amazon・仕入先への**書き込みを一切しない**（出荷通知・在庫更新・メール送信・API 発注）。読み取り（注文取得）は行う。
-- **ドライラン中は別のDBファイル（`data/db/app.dryrun.sqlite3`）を使う**。判定・ステータス遷移・発注一覧の作成までは本番と同じように動かし、本番DBには一切触れない。出力ファイルには `DRYRUN_` を付ける。
-- 本番への切り替えは `go-live-checklist.md` を満たしてから。
-
-### エラー処理
-- 注文1件ごとに try/except で囲み、失敗したらその注文だけ NEEDS_REVIEW にして次へ進む。
-- 失敗は Slack に「注文ID・工程・エラー種別」で通知する（PII なし）。
-- 設定ファイルや認証の失敗など全体に関わるエラーは、ジョブを止めて即通知する。
-
-### リトライ
-- 対象：HTTP 429（レート制限）、5xx、タイムアウト、接続エラー。
-- 指数バックオフ＋ゆらぎ（例：1s, 2s, 4s, 8s, 16s、最大5回）。429 で `Retry-After` やレート制限ヘッダーがあれば従う。
-- API ごとにトークンバケットで送信間隔を制御する（レートは設定で持ち、公式の値に合わせる）。
-- 4xx（429以外）はリトライしない。
-
-### 監査ログ
-- 「どの注文を・いつ・どう判断し・何をしたか」を `audit_logs` に追記する。判断の理由と数値（利益率、期限、閾値）も残す。
-- `dropship audit show <注文ID>` で時系列に表示する。
-
-### 機密情報・個人情報
-- `.env`：`LWA_CLIENT_ID`、`LWA_CLIENT_SECRET`、`LWA_REFRESH_TOKEN`、`SPAPI_MARKETPLACE_ID`（日本）、`SLACK_WEBHOOK_URL`、`PII_ENCRYPTION_KEY`、仕入先のメール送信設定など。`.env.example` は値を空にして同梱する。
-- ログ出力の前に、マスク処理を通す（氏名・住所・電話・メールらしき文字列を `***` に）。ログ・通知・レポート・監査ログのどれにも PII を書かない。
-- PII は暗号化（例：Fernet）して保存。鍵は `.env`。DB ファイルとバックアップは VPS 上で権限を絞る。
-- 事業者情報（屋号・所在地・連絡先）は `business.yaml` に置き、リポジトリには例の値だけを入れる。
-
-### 設定ファイルの例（`config/settings.yaml`）
-```yaml
-dry_run: true
-profit:
-  min_margin_rate: 0.20
-  default_referral_fee_rate: 0.15
-  return_reserve_rate: 0.0          # 注文時チェック用（7章1の決定）
-  report_return_reserve_rate: 0.03  # 日次レポートの参考値
-  price_rounding: ceil_10
-review:
-  max_order_total_jpy: 20000
-  repeat_window_hours: 72
-  repeat_max_orders: 3
-  auto_scope: single_item_single_supplier
-inventory:
-  default_listing_quantity: 3
-  on_margin_breach: notify      # notify | pause_listing
-schedules:
-  fetch_orders_minutes: 15
-  tracking_minutes: 30
-  inventory_sync_minutes: 60
-notify:
-  channel: slack
-pii:
-  retention_days_after_delivery: 30
-```
-
----
-
-## 9. フェーズ3の実装順とテスト方針
-
-| 順 | 内容 | 外部接続 | 主なテスト |
+| 記号 | 意味 | 初期値 | 出どころ |
 |---|---|---|---|
-| 1 | 設定読み込み・SKU表の検証・利益計算・必要販売価格・地域判定・営業日計算 | なし | 利益の境界値、地域別手数料、締め時刻前後、祝日・休業日 |
-| 2 | リポジトリ（SQLite）・監査ログ・注文取得（モック） | モック | 冪等な保存、重複取得、キャンセルの反映 |
-| 3 | 発注前チェック・ステータス遷移 | なし | 各チェックのOK/NG、許可されない遷移 |
-| 4 | ManualAdapter・CsvAdapter・発注一覧 | なし | 二重発注防止、送り主名・同梱物なし指示が必ず入る |
-| 5 | 追跡番号の取り込み・出荷通知（モック→サンドボックス） | モック | 二重通知防止、不正な追跡番号、リトライ |
-| 6 | 在庫・価格同期 | モック | 販売終了→在庫0、利益割れ→通知 |
-| 7 | Slack 通知・日次レポート・期限アラート・PII 削除 | モック | PII がどこにも出ないこと |
-| 8 | 出品文言の生成 | なし | 禁止表現、75文字、スペック空欄で停止、価格計算 |
+| P | 販売価格（税込） | 商品マスタ | |
+| C | 仕入原価（税込）＝卸価格×units_per_set | 商品マスタ | |
+| s1 | 仕入送料の按分（1販売単位あたり） | 仕入記録から計算。記録前は見込み値 | 仕入記録 |
+| s2 | FBA 納品送料の按分 | FBA 納品記録から計算。記録前は見込み値（例 120円） | 納品記録 |
+| r | 販売手数料率 | 15% | 商品マスタで上書き可 |
+| F | FBA 配送代行手数料 | 寸法・重量・価格から自動判定（資料 3-2 の表） | `config/fba_fees.yaml` |
+| st | 保管料の按分 | 単価 ×（体積cm³÷1,000）× 平均保管月数 ×1.1（税） | `config/fba_fees.yaml` |
+| ret | 返品コスト見込み | C × 返品率 q（3%）× 再販不可率 d（30%） | |
+| risk | 在庫リスク引当 | C × ρ（5%、未検証の新商品・季節品は10%） | |
+| t | 目標限界利益率 | 20% | |
+| — | 自己配送料・梱包材 | Q1 で決める | `config/self_ship.yaml` |
 
-- コミットは手順ごとに小さく分け、目的をメッセージに書く。
-- サンプルデータは `tests/fixtures/`（架空の注文・住所を使う）。
+資料の計算例（白菊 洋服カバー2セット）で検算済み：st＝5.676×6×1.5×1.1＝56.2円、ret＝2,872×3%×30%＝25.8円、risk＝2,872×5%＝143.6円、必要販売価格＝3,792÷0.65＝5,834円。
+
+### 7-2. 式
+
+- **FBA**：m ＝ P − C − s1 − s2 − P×r − F − st − ret − risk
+  必要販売価格 ＝ (C + s1 + s2 + F + st + ret + risk) ÷ (1 − r − t)
+- **自己配送（検証）**：m ＝ P − C − s1 − P×r − 自己配送料 − 梱包材 − ret − risk
+  必要販売価格 ＝ (C + s1 + 自己配送料 + 梱包材 + ret + risk) ÷ (1 − r − t)
+- **月次損益**：Σ(限界利益 × 販売個数) − 広告費実績 − 固定費（月6,472円：大口出品5,390円＋会計ソフト月割り約1,082円）。広告費は限界利益に含めず、月次で差し引く。
+
+### 7-3. 計算上の注意
+
+- F は価格で区分が変わる（1,000円以下は安い）。必要販売価格を求めるときは、1,000円超の手数料で計算し、結果が1,000円以下なら1,000円以下の手数料で計算し直す。
+- 保管料単価は 1〜9月と 10〜12月で違う。候補評価では「売れると見込む月」の単価、月次レポートでは実際の月の単価を使う。
+- 寸法はセット化して**梱包した後**の値を使う（区分が上がることがあるため。資料 3-2）。
+- 実際の手数料は Product Fees API で取得できれば、表から求めた値と照合して差があれば通知する（§2 #2）。
+- 返品率・再販不可率・引当率・平均保管月数は、実績で見直す（月次レポートに実績値を出す）。
+
+---
+
+## 8. 判定とアラートのルール（`config/rules.yaml`）
+
+| ルール | 条件（初期値） | 通知 | 出どころ |
+|---|---|---|---|
+| FBA納品の準備 | 検証中で自宅在庫が **3個** 以下、かつ検証開始から30日以内に10個売れるペース | 「FBA納品の準備を開始」＋仕入先の在庫・リードタイムの確認依頼 | 資料 2-2 移行手順、Q6 |
+| 昇格 | 検証開始から **30日以内に10個** 完売 | 「昇格条件を達成」 | 資料 2-2 昇格基準 |
+| 値下げ | 検証開始から **45日** で販売 **5個未満** | 「値下げを検討」＋値下げ後の利益 | 資料 2-2 見切り基準 |
+| 撤退 | 検証開始から **60日** で販売5個未満（Q5） | 「撤退・在庫処分を検討」 | Q5 |
+| 補充 | FBA在庫 ÷ 直近30日の1日平均販売数 ＜ **14日**（＋待ち時間。Q7） | 「追加発注」＋推奨数量 | 資料 6-1 |
+| 滞留 | FBA に納品して **90日** を過ぎても売れていない在庫（先入れ先出しで判定） | 「値下げ → 返送 → 廃棄の検討」 | 資料 6-1 |
+| 採算割れ | 現在の販売価格での限界利益率が **20%** 未満 | 「価格改定 → セット内容の変更 → 出品停止・在庫処分」の順で検討 | 資料 6-3 |
+| 出荷期限 | 自己配送の注文が未出荷で、期限が今日中 | 9時・14時に通知 | 資料 2-2（当日〜翌営業日） |
+| 出品者指標 | 出荷遅延率 4%・出荷前キャンセル率 2.5% に近づいた（例：半分を超えた） | 警告 | 資料 2-1 |
+| 検証枠の空き | 検証中＋検証仕入中の商品数 ＜ 枠（10） | 「次の候補を検証に入れられます」 | 資料 2-2 |
+| 入荷遅れ | 仕入の発注から仕入先の発送日数＋余裕日数を過ぎても入荷なし | 「仕入先に確認」 | 新規 |
+
+- 初期は注文数が少なく、1件の遅れで指標の率が大きく跳ねる（資料 2-2）。率だけでなく「遅延の件数」も出す。
+- 通知はすべて**提案**で、段階の変更・発注・値下げは人が行う。
+
+---
+
+## 9. 共通の仕組み（旧設計から引き継ぎ）
+
+- **冪等性**：注文は注文IDで一意。在庫台帳は「注文ID＋明細ID＋理由」で一意にし、同じ注文で二重に在庫を減らさない。
+- **ドライラン**：Amazon への書き込み（在庫数の更新など）をしない。データは別の DB ファイル。
+- **エラー処理**：1件の失敗で全体を止めない。API 障害時は通知して次回やり直す。
+- **リトライ**：指数バックオフ＋レート制限。
+- **監査ログ**：注文・在庫・段階・価格の判断と操作を追記のみで記録する。
+- **設定の外出し**：手数料表・閾値・段階の基準はすべて設定ファイル。手数料の改定や基準の変更は設定だけで対応する。
+- **機密情報**：`.env` で管理し、ログに出さない。資料に含まれるログインID・出品者ID・住所・電話番号はリポジトリに入れない。
+
+---
+
+## 10. 実装の順番（フェーズ3のやり直し）
+
+外部 API なしで動く部分から作り、それぞれテストを付けて小さくコミットする。
+
+| 順 | 内容 | 外部接続 |
+|---|---|---|
+| 1 | 利益計算（FBA・自己配送）、FBA 手数料区分、保管料、必要販売価格。資料の計算例をテストにする | なし |
+| 2 | 商品マスタ（寸法・重量などの列を追加）と仕入先設定 | なし |
+| 3 | 在庫台帳（仕入・入荷・棚卸・FBA納品・販売の記録）と、そのコマンド | なし |
+| 4 | 商品の段階管理と判定ルール（昇格・見切り・撤退・FBA納品準備・補充・滞留・検証枠） | なし |
+| 5 | 注文取得の作り直し（FBA／自己配送の区別、出荷待ちリスト、在庫の引き当て、出荷済みの検出、出荷リマインド） | モック |
+| 6 | FBA 在庫の取得と、自宅在庫の Amazon 反映 | モック |
+| 7 | 日次・月次レポート、出品者指標 | なし |
+| 8 | 出品文言の発送表記を自己配送・FBA に対応 | なし |
+| 9 | 不要になった直送の仕組み（発注アダプター・個人情報まわり）の削除 | — |
+| 10 | SP-API 本体（Orders v2026-01-01、FBA Inventory、Listings、Product Fees） | 公式資料の確認後 |
+
+その後、フェーズ4（テスト・本番切り替えチェックリスト）とフェーズ5（README の書き直し）を行う。
